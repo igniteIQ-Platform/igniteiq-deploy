@@ -52,6 +52,12 @@ if [[ "${#missing[@]}" -gt 0 ]]; then
   die "missing required tool(s): ${missing[*]}. Google Cloud Shell has them all; run this there, or install them."
 fi
 
+# Terraform signs in with Application Default Credentials, which `gcloud auth login` does not
+# set. Cloud Shell provides them. Anywhere else they need their own login.
+if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
+  die "Terraform has no Google credentials to use. Run: gcloud auth application-default login, then run this again."
+fi
+
 # ── 2. settings ──────────────────────────────────────────────────────────────
 # The code is single-use, so IgniteIQ refuses it the second time. A re-run with the SAME
 # code is recognized here instead, by a hash of the code kept beside the settings it fetched,
