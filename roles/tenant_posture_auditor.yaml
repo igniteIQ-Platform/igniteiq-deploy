@@ -1,5 +1,5 @@
 # Tenant posture auditor — a project-level custom role granted to IgniteIQ's read-only
-# audit identity, tenant-auditor@igniteiq-dev.iam.gserviceaccount.com (ENG-433).
+# audit identity, the account supplied as igniteiq_auditor_sa (ENG-433).
 #
 # WHY IT EXISTS. We could not verify a self-provisioned customer's access configuration at all:
 # no identity we hold could read its IAM policy. That is the sovereignty model working
@@ -28,7 +28,7 @@
 #   gcloud iam roles create tenantPostureAuditor --project=<PROJECT> \
 #     --file=roles/tenant_posture_auditor.yaml
 #   gcloud projects add-iam-policy-binding <PROJECT> \
-#     --member="serviceAccount:tenant-auditor@igniteiq-dev.iam.gserviceaccount.com" \
+#     --member="serviceAccount:<igniteiq_auditor_sa>" \
 #     --role="projects/<PROJECT>/roles/tenantPostureAuditor"
 #
 # ⚠️ A custom role is usable only within the project (or org) that defines it, so this is
