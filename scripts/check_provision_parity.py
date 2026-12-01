@@ -479,7 +479,7 @@ def self_test() -> int:
     v2_names = _list_local(spec.locals_, "v2_secrets")
     want_secrets = {"depot-relay-secret-acme"} | {f"depot-v2-{n}-acme" for n in v2_names}
     if not v2_names or spec.secrets != want_secrets:
-        problems.append(f"secrets wrong: {sorted(spec.secrets)}, expected {sorted(want_secrets)}")
+        problems.append("derived secrets are not the relay secret plus local.v2_secrets")
     for sec in ("depot-v2-client-secret-acme", "depot-relay-secret-acme"):
         if not any(t == sec and "secretAccessor" in r and "depot-sa" in m for t, r, m in spec.secret_iam):
             problems.append(f"did not derive depot-sa secretAccessor on {sec}")
