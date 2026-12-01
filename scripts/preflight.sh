@@ -163,4 +163,30 @@ else
   echo "[preflight]   On a new project that is expected: the deploy enables the Compute Engine API and the network is created with it."
 fi
 
+# 5) ACCESS. The apply grants IAM roles and creates custom roles. Editor can do neither, and
+#    the run then fails part way with 403s. This asks Google which of those permissions the
+#    caller holds, so access through a group, a folder or a service account counts too. It
+#    checks the Application Default Credentials, because those are what Terraform runs as.
+REQUIRED_PERMS=(resourcemanager.projects.setIamPolicy iam.roles.create)
+TOKEN="$(gcloud auth application-default print-access-token 2>/dev/null || true)"
+PERMS_BODY="{\"permissions\":[$(printf '"%s",' "${REQUIRED_PERMS[@]}" | sed 's/,$//')]}"
+PERMS_JSON="$(curl -s --max-time 30 -X POST \
+  "https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT_ID}:testIamPermissions" \
+  -H @<(printf 'Authorization: Bearer %s' "${TOKEN}") -H "Content-Type: application/json" \
+  -d "${PERMS_BODY}" || true)"
+if [[ -z "${TOKEN}" || -z "${PERMS_JSON}" ]] || grep -q '"error"' <<<"${PERMS_JSON}"; then
+  echo "[preflight] ⚠ could not check your access to ${PROJECT_ID}. The deploy needs the Owner role there."
+else
+  MISSING=()
+  for perm in "${REQUIRED_PERMS[@]}"; do
+    grep -q "\"${perm}\"" <<<"${PERMS_JSON}" || MISSING+=("${perm}")
+  done
+  if [[ "${#MISSING[@]}" -gt 0 ]]; then
+    printf '\n  ✗ You do not have the access this deploy needs on %s.\n    Missing: %s\n\n    Fix: ask a project Owner to give you the Owner role on this project, then re-run.\n\n' \
+      "${PROJECT_ID}" "${MISSING[*]}" >&2
+    exit 1
+  fi
+  echo "[preflight] ✓ you have the access the deploy needs"
+fi
+
 echo "[preflight] checks passed (mode: ${DEPLOY_MODE}) — continue: bash scripts/bootstrap_state.sh"

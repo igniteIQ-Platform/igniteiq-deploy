@@ -10,7 +10,7 @@ Google credentials.
   and the target project lives **under that org**. A standalone project owned by a
   personal `@gmail.com` account will not work — Google blocks the admin operations
   this deploy needs. Cloud Identity is free and does not affect your existing email.
-- You are an **Owner** (or Editor + Project IAM Admin) of the target project, signed
+- You are an **Owner** of the target project, signed
   in as an **organization account** (e.g. `you@yourcompany.com`, not a personal Gmail).
 - **Billing is enabled** on the project.
 - If your org enforces **Domain restricted sharing** (`iam.allowedPolicyMemberDomains`),
@@ -27,8 +27,8 @@ bash scripts/deploy.sh <your-code>
 This one command:
 1. downloads your settings (`terraform.tfvars`: your project ID and a short-lived
    provisioning token) over HTTPS;
-2. checks your project is ready — organization, billing, sharing policy, network —
-   and stops with instructions if something needs fixing first;
+2. checks your project is ready (organization, billing, sharing policy, network,
+   your access) and stops with instructions if something needs fixing first;
 3. creates a small storage bucket in **your** project to hold Terraform state;
 4. installs Terraform if Cloud Shell does not have it;
 5. shows you every resource it is about to create in your project.

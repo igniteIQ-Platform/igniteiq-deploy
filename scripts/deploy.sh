@@ -3,7 +3,7 @@
 #
 #   bash scripts/deploy.sh <one-time-code>
 #   bash scripts/deploy.sh                      # re-run after a failure
-#   bash scripts/deploy.sh --auto-approve ...   # skip Terraform's "yes" prompt
+#   bash scripts/deploy.sh --auto-approve ...   # unattended: no prompt, refuses a plan that destroys
 #
 # Runs the steps below in order and stops at the first one that fails. It is safe to run
 # again: every step either checks before it acts or is idempotent, and the settings fetched
@@ -12,7 +12,7 @@
 #
 #   1. tools        the commands the deploy needs are installed
 #   2. settings     terraform.tfvars, fetched with the one-time code
-#   3. pre-flight   organization, billing, sharing policy, network
+#   3. pre-flight   organization, billing, sharing policy, network, access
 #   4. state        the bucket that holds Terraform state, in your project
 #   5. terraform    installed if missing
 #   6. init         against that bucket
@@ -106,8 +106,25 @@ log "initializing Terraform against gs://$(state_bucket "${PROJECT_ID}")"
 terraform init -input=false -reconfigure -backend-config="bucket=$(state_bucket "${PROJECT_ID}")"
 
 # ── 7. apply ─────────────────────────────────────────────────────────────────
+# Unattended, only a plan that removes nothing is applied. A plan that deletes or replaces a
+# resource waits for a person to read it. null_resource is exempt because a version bump
+# replaces the bootstrap steps on purpose. Replacing one re-runs its script, so a checkout
+# with an older chart version than the tenant runs can still move that chart.
 if [[ "${AUTO_APPROVE}" == "1" ]]; then
-  terraform apply -input=false -auto-approve
+  PLAN_DIR="$(mktemp -d)" # the saved plan holds secrets, so it lives outside the repo
+  trap 'rm -rf "${PLAN_DIR}"' EXIT
+  terraform plan -input=false -out="${PLAN_DIR}/plan"
+  DESTROYS="$(terraform show -json "${PLAN_DIR}/plan" | python3 -c '
+import json, sys
+for r in json.load(sys.stdin).get("resource_changes", []):
+    if r["mode"] == "managed" and r["type"] != "null_resource" and "delete" in r["change"]["actions"]:
+        print("  " + r["address"])
+')"
+  if [[ -n "${DESTROYS}" ]]; then
+    printf '[deploy] this plan deletes or replaces:\n%s\n' "${DESTROYS}" >&2
+    die "refusing to apply it with --auto-approve. Run without --auto-approve to review it and confirm."
+  fi
+  terraform apply -input=false "${PLAN_DIR}/plan"
 else
   log "Terraform will list what it is about to create in ${PROJECT_ID} and ask you to type 'yes'."
   terraform apply
