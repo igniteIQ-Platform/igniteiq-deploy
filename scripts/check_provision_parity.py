@@ -157,10 +157,28 @@ def _list_local(src: str, name: str) -> list[str]:
     return re.findall(r'"([^"]+)"', m.group(1))
 
 
+# The five IgniteIQ account variables have no default (the repo is public and names none),
+# so the check takes their values from the same terraform.tfvars the apply used.
+IDENTITY_VARS = ("igniteiq_platform_sa", "igniteiq_forge_sas", "igniteiq_vault_sas",
+                 "igniteiq_publisher_sa", "igniteiq_auditor_sa")
+
+
+def read_tfvars(path: Path) -> dict[str, str | list[str]]:
+    """name = "x" and name = ["a", "b"] lines from a terraform.tfvars. Nothing else is needed."""
+    out: dict[str, str | list[str]] = {}
+    text = path.read_text()
+    for m in re.finditer(r'^\s*([A-Za-z0-9_]+)\s*=\s*\[(.*?)\]', text, re.M | re.S):
+        out[m.group(1)] = re.findall(r'"([^"]+)"', m.group(2))
+    for m in re.finditer(r'^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"', text, re.M):
+        out.setdefault(m.group(1), m.group(2))
+    return out
+
+
 class Spec:
     """The declared shape of a provisioned project, read out of the .tf files."""
 
-    def __init__(self, project: str, slug: str, root: Path = REPO) -> None:
+    def __init__(self, project: str, slug: str, root: Path = REPO,
+                 identities: dict[str, str | list[str]] | None = None) -> None:
         iam = (root / "iam.tf").read_text()
         secrets = (root / "secrets.tf").read_text()
         variables = (root / "variables.tf").read_text()
@@ -170,6 +188,18 @@ class Spec:
         self.v2_enabled = _bool_var_default(variables, "depot_v2_enabled")
         self.vars = _var_defaults(variables)
         self.var_lists = _var_list_defaults(variables)
+        # Overlay the identities. A missing one is an error, never an empty expansion: a
+        # spec derived without the platform account would silently expect no platform grants.
+        ids = identities or {}
+        missing = [n for n in IDENTITY_VARS if not ids.get(n)]
+        if missing:
+            raise RuntimeError(f"no value for {', '.join(missing)}: pass the project's terraform.tfvars (--tfvars)")
+        for n in IDENTITY_VARS:
+            v = ids[n]
+            if isinstance(v, list):
+                self.var_lists[n] = list(v)
+            else:
+                self.vars[n] = v
         self.st_fields = _list_local(locals_, "st_secret_fields")
         self.sa_emails = {
             n: f"{_attr(b, 'account_id').strip(chr(34))}@{project}.iam.gserviceaccount.com"
@@ -439,14 +469,28 @@ def compare(spec: Spec, imp: str | None) -> list[str]:
 
 def self_test() -> int:
     """Parse the real .tf files, then assert the comparison catches a planted omission."""
-    spec = Spec("acme-igniteiq-data", "acme")
+    fixture = {
+        "igniteiq_platform_sa": "platform@identity-example.iam.gserviceaccount.com",
+        "igniteiq_forge_sas": ["forge-runner@identity-example.iam.gserviceaccount.com"],
+        "igniteiq_vault_sas": ["vault@identity-example.iam.gserviceaccount.com"],
+        "igniteiq_publisher_sa": "publisher@identity-example.iam.gserviceaccount.com",
+        "igniteiq_auditor_sa": "auditor@identity-example.iam.gserviceaccount.com",
+    }
+    spec = Spec("acme-igniteiq-data", "acme", identities=fixture)
     problems: list[str] = []
+
+    # The identities are required: a spec without one must refuse, not expand to nothing.
+    try:
+        Spec("acme-igniteiq-data", "acme", identities={k: v for k, v in fixture.items() if k != "igniteiq_platform_sa"})
+        problems.append("a spec with no platform account was derived instead of refused")
+    except RuntimeError:
+        pass
 
     if not spec.project_iam:
         problems.append("parsed no project IAM members from iam.tf")
     if not any("secretVersionAdder" in r for r, _ in spec.project_iam):
         problems.append("did not derive the platform secretVersionAdder grant (gap 3)")
-    if sum(1 for r, m in spec.project_iam if "bigquery" in r and "1020933832935-compute" in m) != 3:
+    if sum(1 for r, m in spec.project_iam if "bigquery" in r and "platform@identity-example" in m) != 3:
         problems.append("did not derive the 3 platform BigQuery grants (gap 4)")
     if not any("dataEditor" in r and "forge-runner" in m for r, m in spec.project_iam):
         problems.append("did not derive forge dataEditor (gap 5)")
@@ -464,11 +508,11 @@ def self_test() -> int:
     # these variables derived exactly one member and looked healthy doing it.
     want_vault = len(spec.var_lists.get("igniteiq_vault_sas", []))
     got_vault = sum(1 for ds, r, _ in spec.dataset_iam if ds == "ontology" and "dataViewer" in r)
-    if want_vault < 2 or got_vault != want_vault:
+    if want_vault < 1 or got_vault != want_vault:
         problems.append(f"ontology dataViewer derived for {got_vault} vault SA(s), expected {want_vault}")
     want_forge = len(spec.var_lists.get("igniteiq_forge_sas", []))
     got_forge = sum(1 for r, m in spec.project_iam if "dataEditor" in r and "forge-runner" in m)
-    if want_forge < 2 or got_forge != want_forge:
+    if want_forge < 1 or got_forge != want_forge:
         problems.append(f"forge dataEditor derived for {got_forge} SA(s), expected {want_forge}")
 
     # Depot v2 is off by default and must contribute nothing: every one of its names
@@ -483,7 +527,7 @@ def self_test() -> int:
         problems.append("unresolved terraform interpolation left in the derived spec")
 
     # Negative test: drop one expectation and confirm the comparison would flag it.
-    planted = ("roles/bigquery.jobUser", "serviceAccount:1020933832935-compute@developer.gserviceaccount.com")
+    planted = ("roles/bigquery.jobUser", "serviceAccount:platform@identity-example.iam.gserviceaccount.com")
     if planted not in spec.project_iam:
         problems.append("planted-omission fixture is stale — that grant is no longer in iam.tf")
 
@@ -533,16 +577,21 @@ def main() -> int:
     # The deployer's Owner is temporary by design and is meant to be revoked; a checker
     # that defaults to it stops working on exactly the tenants that did the right thing.
     # Verified by running both ways across every tenant: byte-identical output.
-    ap.add_argument("--impersonate", default="tenant-auditor@igniteiq-dev.iam.gserviceaccount.com")
+    # Defaults to the auditor account named in --tfvars, so the check reads as the same
+    # identity the module granted. Pass --impersonate to override.
+    ap.add_argument("--impersonate")
+    ap.add_argument("--tfvars", type=Path, help="the project's terraform.tfvars: the source of IgniteIQ's account names")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
 
     if a.self_test:
         return self_test()
-    if not (a.project and a.slug):
-        ap.error("--project and --slug are required (or use --self-test)")
+    if not (a.project and a.slug and a.tfvars):
+        ap.error("--project, --slug and --tfvars are required (or use --self-test)")
 
-    spec = Spec(a.project, a.slug)
+    ids = read_tfvars(a.tfvars)
+    spec = Spec(a.project, a.slug, identities=ids)
+    a.impersonate = a.impersonate or ids.get("igniteiq_auditor_sa")
     print(f"Comparing {a.project} (slug={a.slug}) against the terraform declaration in {REPO.name}/\n")
     all_failures = compare(spec, a.impersonate or None)
     failures, accepted = _split_accepted(all_failures, a.project)

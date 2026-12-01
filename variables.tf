@@ -61,10 +61,21 @@ variable "callback_base_url" {
   description = "IgniteIQ Platform base URL for the connector-push and infra-ready callbacks."
 }
 
+# ── IgniteIQ's accounts in this project ──────────────────────────────────────
+# 🔑 None of the five below has a default. IgniteIQ supplies them in terraform.tfvars:
+# the onboarding wizard's config (scripts/fetch_config.sh) for self-serve, the operator
+# for a white-glove build. Two reasons:
+#   1. This repo is public, so it names no IgniteIQ account.
+#   2. A default can only be wrong silently. Until 2026-11-30 these defaulted to dev and
+#      core accounts, so every project provisioned from this module granted IgniteIQ's
+#      dev tier access to customer data. A missing value now fails the plan, loudly.
 variable "igniteiq_platform_sa" {
   type        = string
-  default     = "1020933832935-compute@developer.gserviceaccount.com"
-  description = "IgniteIQ Platform runtime SA. Granted WRITE-ONLY secret access (secretVersionAdder) so Studio can vault ServiceTitan credentials into this project. Cannot read secrets back."
+  description = "IgniteIQ Platform runtime SA. Granted WRITE-ONLY secret access (secretVersionAdder) so Studio can vault ServiceTitan credentials into this project, plus BigQuery read. Cannot read secrets back. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  validation {
+    condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_platform_sa))
+    error_message = "igniteiq_platform_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
+  }
 }
 
 # ⚠️ SETS, not strings. There is one Forge and one Vault per ENVIRONMENT, and
@@ -75,28 +86,30 @@ variable "igniteiq_platform_sa" {
 # set belongs in the declaration: adding one is then a value change this module
 # carries on its own.
 variable "igniteiq_forge_sas" {
-  type = set(string)
-  default = [
-    "forge-runner@igniteiq-core.iam.gserviceaccount.com",
-    "forge-runner@igniteiq-prod.iam.gserviceaccount.com",
-  ]
-  description = "IgniteIQ Forge (transform) SAs, one per environment. Granted BigQuery transform access on this project."
+  type        = set(string)
+  description = "IgniteIQ Forge (transform) SAs. Granted BigQuery transform access on this project. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  validation {
+    condition     = length(var.igniteiq_forge_sas) > 0 && alltrue([for e in var.igniteiq_forge_sas : can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", e))])
+    error_message = "igniteiq_forge_sas must hold at least one IgniteIQ service account email, supplied in terraform.tfvars."
+  }
 }
 
 variable "igniteiq_vault_sas" {
-  type = set(string)
-  default = [
-    "vault-sa@igniteiq-dev.iam.gserviceaccount.com",
-    "vault-sa@igniteiq-qa.iam.gserviceaccount.com",
-    "vault-sa@igniteiq-prod.iam.gserviceaccount.com",
-  ]
-  description = "IgniteIQ Vault (query engine) SAs, one per environment. Granted read-only BigQuery access to the ontology dataset."
+  type        = set(string)
+  description = "IgniteIQ Vault (query engine) SAs. Granted read-only BigQuery access to the ontology and armory_monitor datasets. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  validation {
+    condition     = length(var.igniteiq_vault_sas) > 0 && alltrue([for e in var.igniteiq_vault_sas : can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", e))])
+    error_message = "igniteiq_vault_sas must hold at least one IgniteIQ service account email, supplied in terraform.tfvars."
+  }
 }
 
 variable "igniteiq_publisher_sa" {
   type        = string
-  default     = "connector-publisher@igniteiq-dev.iam.gserviceaccount.com"
-  description = "IgniteIQ SA that pushes the pinned Depot connector image into this project's depot-connectors repository (write-only on that repo). See the connector-push callback."
+  description = "IgniteIQ SA that pushes the pinned Depot connector image into this project's depot-connectors repository (write-only on that repo). See the connector-push callback. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  validation {
+    condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_publisher_sa))
+    error_message = "igniteiq_publisher_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
+  }
 }
 
 # ── Depot ingestion runtime artifacts (IgniteIQ-published, in-project) ───────
@@ -199,8 +212,11 @@ variable "sql_tier" {
 
 variable "igniteiq_auditor_sa" {
   type        = string
-  default     = "tenant-auditor@igniteiq-dev.iam.gserviceaccount.com"
-  description = "IgniteIQ read-only posture auditor. Granted a project-level custom role that can read IAM bindings, org-policy settings and secret NAMES — and cannot read this project's data, cannot read secret payloads, and cannot modify anything (ENG-433). Deliberately a separate identity from every other grant here so that claim stays true."
+  description = "IgniteIQ read-only posture auditor. Granted a project-level custom role that can read IAM bindings, org-policy settings and secret NAMES — and cannot read this project's data, cannot read secret payloads, and cannot modify anything (ENG-433). Deliberately a separate identity from every other grant here so that claim stays true. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  validation {
+    condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_auditor_sa))
+    error_message = "igniteiq_auditor_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
+  }
 }
 
 # ── Generated-password shape ─────────────────────────────────────────────────
@@ -244,4 +260,62 @@ variable "relay_secret_special" {
   type        = bool
   default     = false
   description = "Whether the generated relay shared secret may contain special characters. Override only to match an imported tenant."
+}
+
+# ── QuickBooks Desktop — off by default (quickbooks_desktop.tf) ─────────────────────────
+variable "quickbooks_desktop_enabled" {
+  type        = bool
+  default     = false
+  description = "Stand up the QuickBooks Desktop Web Connector service, the read API that serves its records to the ingestion runtime, the landing bucket and their two secrets. Additive; false creates nothing."
+}
+
+variable "quickbooks_desktop_qbwc_image_digest" {
+  type        = string
+  default     = ""
+  description = "sha256 digest of the qbwc image in this project's depot-connectors repository. Required when quickbooks_desktop_enabled is true."
+}
+
+variable "quickbooks_desktop_read_api_image_digest" {
+  type        = string
+  default     = ""
+  description = "sha256 digest of the read-api image in this project's depot-connectors repository. Required when quickbooks_desktop_enabled is true."
+}
+
+variable "quickbooks_desktop_username" {
+  type        = string
+  default     = "igniteiq-sync"
+  description = "The user name the .QWC file sends to the Web Connector service. Not a secret; the password is generated into Secret Manager."
+}
+
+variable "quickbooks_desktop_timezone" {
+  type        = string
+  default     = "America/Chicago"
+  description = "IANA time zone of the server QuickBooks runs on. Run windows are read in it, and QuickBooks' modification times are its wall-clock time."
+}
+
+variable "quickbooks_desktop_run_windows" {
+  type = list(object({
+    start = string
+    end   = string
+  }))
+  default     = []
+  description = "When a sync may run, as HH:MM start and end in quickbooks_desktop_timezone. The customer chooses these. Empty (the default) means no sync runs: the service answers the Web Connector with nothing to do."
+}
+
+variable "quickbooks_desktop_history_start" {
+  type        = string
+  default     = ""
+  description = "First date (YYYY-MM-DD) of the company file's history, so the General Ledger backfill does not walk empty years. Empty uses the service's default."
+}
+
+variable "quickbooks_desktop_qbwc_settings" {
+  type        = any
+  default     = {}
+  description = "Further Web Connector service settings, merged over the ones above (for example request_budget). The service rejects any key it does not know, at start-up."
+}
+
+variable "quickbooks_desktop_promoted" {
+  type        = list(string)
+  default     = []
+  description = "The streams the read API serves, and so the only ones the ingestion runtime can load into BigQuery. Everything the Web Connector service lands stays in the bucket whether listed or not. Empty serves nothing."
 }
