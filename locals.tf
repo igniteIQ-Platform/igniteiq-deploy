@@ -1,26 +1,8 @@
 locals {
-  # Kubernetes namespace + workload SA for the Depot ingestion runtime.
-  # NOTE: the workload SA name is fixed by the upstream ingestion runtime's
-  # internal launcher config (JOB_KUBE_SERVICEACCOUNT) and cannot be overridden
-  # by chart values. It is a cluster-INTERNAL, kubectl-only identity — never
-  # shown in Studio or the GCP console (ENG-260, boundary "P"). The pre-created
-  # SA + Workload Identity binding must match it exactly or connector pods fail.
-  depot_namespace = "depot"
-  depot_k8s_sa    = var.workload_k8s_sa
-
-  # In-project OCI artifacts (both published by IgniteIQ via the connector-push
-  # callback into the depot-connectors repository — the image and the Helm chart
-  # ride the same repo and the same publisher-writer / node-reader grants).
-  connector_repo  = "depot-connectors"
-  connector_image = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.connector_image_name}:${var.connector_image_tag}"
-  chart_oci_ref   = "oci://${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.depot_chart_name}"
-
-  # Workload Identity member for the ingestion runtime's k8s SA.
-  wi_member = "serviceAccount:${var.project_id}.svc.id.goog[${local.depot_namespace}/${local.depot_k8s_sa}]"
-
-  # ServiceTitan credential secret shells (values written later, self-serve, in
-  # Studio → Connect ServiceTitan; this module only creates the empty shells).
-  st_secret_fields = ["client-id", "client-secret", "app-key", "tenant-id"]
+  # IgniteIQ copies every runtime artifact into this repository (connector-push), and the
+  # cluster pulls from it. No public Helm repo, no cross-project pull.
+  connector_repo = "depot-connectors"
+  repo_url       = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}"
 
   # BigQuery location for every dataset in this project. BigQuery's multi-region is "US",
   # not the compute region, so us-central1 maps across; anything else is taken literally.
@@ -45,24 +27,15 @@ locals {
     tenant     = var.slug
   }
 
-  # ── Depot v2, ENG-1021 — see the gated resources in iam.tf, secrets.tf, cloudsql.tf,
-  # bigquery.tf and bootstrap.tf ──
-  v1                 = var.depot_v1_enabled ? 1 : 0
-  v2                 = var.depot_v2_enabled ? 1 : 0
-  v2_only            = !var.depot_v1_enabled && var.depot_v2_enabled ? 1 : 0 # v2 then deploys the relay itself
+  # ── Depot v2 ──
   v2_namespace       = "depot-v2"
   v2_ksa             = "depot-v2-server" # the chart's ONE Kubernetes ServiceAccount, for every component
-  operator           = var.depot_v2_enabled && var.depot_operator_chart_version != "" ? 1 : 0
+  operator           = var.depot_operator_chart_version != "" ? 1 : 0
   operator_namespace = "depot-operator"
   operator_ksa       = "depot-operator" # charts/depot-operator serviceAccount.name
-  # What connector-push is asked to copy for v2. Empty while the flag is off, so the request a
-  # tenant without v2 makes is byte-for-byte the one it made before v2 existed.
-  v2_chart_name          = var.depot_v2_enabled ? var.depot_v2_chart_name : ""
-  v2_chart_version       = var.depot_v2_enabled ? var.depot_v2_chart_version : ""
-  operator_chart_name    = var.depot_v2_enabled && var.depot_operator_chart_version != "" ? var.depot_operator_chart_name : ""
-  operator_chart_version = var.depot_v2_enabled ? var.depot_operator_chart_version : ""
-  operator_image_digest  = var.depot_v2_enabled ? var.depot_operator_image_digest : ""
-  v2_secret_prefix       = "depot-v2-${var.slug}" # SECRETS_PREFIX; the engine names its secrets <prefix>-<sha256>
+  # connector-push sends the operator group only when this is set.
+  operator_chart_name = local.operator == 1 ? var.depot_operator_chart_name : ""
+  v2_secret_prefix    = "depot-v2-${var.slug}" # SECRETS_PREFIX: the engine names its secrets <prefix>-<sha256>
 
   # The engine creates REGIONAL secrets, whose resource name carries a location segment; a
   # condition on the global form alone matches nothing it creates. resource.name carries the

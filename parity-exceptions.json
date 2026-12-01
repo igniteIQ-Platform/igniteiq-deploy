@@ -46,16 +46,6 @@
       "accepted_by": "Ryan (2026-08-04, additive-only)",
       "accepted_on": "2026-08-04",
       "review": "Needs an identity with dataset read on airworks. Resolve when ENG-281 migrates it, or grant customer-deployer read there."
-    },
-    {
-      "match": "UNVERIFIABLE: cannot read jolly-servicetitan-",
-      "projects": [
-        "ignite-iq"
-      ],
-      "reason": "The posture-auditor role granted here is one permission short of reading a secret's access list, so this parity result is UNKNOWN rather than confirmed absent. Detail in ENG-433.",
-      "accepted_by": "Ryan (additive-only)",
-      "accepted_on": "2026-08-06",
-      "review": "DELETE — do not widen — as soon as Jolly's role carries the ninth permission, by either route: `gcloud iam roles update tenantPostureAuditor --project=ignite-iq --add-permissions=secretmanager.secrets.getIamPolicy`, or their next terraform apply from the updated module. ⚠️ The match is name-prefixed rather than anchored on \"'s IAM policy\", so it would also swallow a DIFFERENT failure mentioning those secrets — if the four accepted lines ever change shape, tighten it instead of leaving it broad."
     }
   ]
 }

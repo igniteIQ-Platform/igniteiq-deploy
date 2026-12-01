@@ -18,14 +18,8 @@ output "connector_repository" {
   description = "In-project Depot connector repository."
 }
 
-output "servicetitan_secret_shells" {
-  value       = [for s in google_secret_manager_secret.st : s.secret_id]
-  description = "Empty ServiceTitan credential secrets — populated later, self-serve, in Studio."
-}
-
-# The relay URL / workspace ID / client creds are produced by the runtime
-# bootstrap and reported to IgniteIQ via the infra-ready callback; they are not
-# Terraform-managed outputs (they originate inside the cluster at apply time).
+# The relay URL is produced by the runtime bootstrap and reported to IgniteIQ by the
+# infra-ready callback. It is not a Terraform output.
 
 output "quickbooks_desktop_qbwc_url" {
   value       = local.qbd == 1 ? google_cloud_run_v2_service.depot_qbwc[0].uri : null

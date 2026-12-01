@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Connector-push pre-flight (D1/C2). Asks IgniteIQ to publish the pinned Depot
-# runtime OCI artifacts — the connector image, the ingestion Helm chart, the relay,
-# and with Depot v2 its chart and operator — into this project's depot-connectors
+# runtime OCI artifacts (the Depot v2 chart, the operator and the relay, plus the v1
+# connector image and chart the request still names) into this project's depot-connectors
 # repository, to which this project's Terraform has already granted the IgniteIQ
 # publisher SA write access. IgniteIQ holds no read access to the customer project
 # and reads only its own source artifacts — bytes flow IgniteIQ → customer,
@@ -21,9 +21,8 @@ echo "[connector-push]   chart: ${CHART_NAME}:${CHART_VERSION}"
 
 body="{\"orgId\":\"${ORG_ID}\",\"projectId\":\"${PROJECT_ID}\",\"region\":\"${REGION}\",\"targetRepo\":\"${TARGET_REPO}\",\"imageName\":\"${IMAGE_NAME}\",\"imageTag\":\"${IMAGE_TAG}\",\"chartName\":\"${CHART_NAME}\",\"chartVersion\":\"${CHART_VERSION}\""
 
-# Depot v2: the engine chart, and the operator chart with the image digest it runs, into the
-# same repository. Each group is sent only when set, so a tenant without v2 makes exactly the
-# request it made before. The platform refuses a half-specified group.
+# The engine chart, and the operator chart with the image digest it runs, into the same
+# repository. Each group is sent only when set. The platform refuses a half-specified group.
 if [[ -n "${V2_CHART_NAME:-}" ]]; then
   echo "[connector-push]   v2 chart: ${V2_CHART_NAME}:${V2_CHART_VERSION:-}"
   body="${body},\"v2ChartName\":\"${V2_CHART_NAME}\",\"v2ChartVersion\":\"${V2_CHART_VERSION:-}\""

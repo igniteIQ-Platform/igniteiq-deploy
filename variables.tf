@@ -112,43 +112,23 @@ variable "igniteiq_publisher_sa" {
   }
 }
 
-# ── Depot ingestion runtime artifacts (IgniteIQ-published, in-project) ───────
-# Both the connector image AND the ingestion Helm chart are OCI artifacts that
-# IgniteIQ publishes into THIS project's depot-connectors repository (via the
-# connector-push callback). The cluster pulls both from in-project — no public
-# Helm repo, no cross-project pull. Nothing vendor-named appears anywhere here.
+# ── Runtime artifacts IgniteIQ copies into this project ──────────────────────
+# The v1 chart and connector image are still named in the Platform's connector-push request,
+# and nothing in this project uses them any more.
 
 variable "depot_chart_name" {
   type        = string
   default     = "depot-ingest"
-  description = "Depot ingestion chart artifact name inside this project's depot-connectors repository (OCI Helm chart, published by IgniteIQ alongside the connector image)."
+  description = "v1 ingestion chart name, sent in the connector-push request only."
 }
 
 variable "depot_chart_version" {
   type        = string
   default     = "1.8.5"
-  description = "Pinned Depot ingestion chart version."
+  description = "v1 ingestion chart version, sent in the connector-push request only."
 }
 
-# ── Which ingestion runtimes this project runs ───────────────────────────────────
-# The three supported shapes:
-#   v1 only   depot_v1_enabled = true,  depot_v2_enabled = false   (the default; every tenant today)
-#   both      depot_v1_enabled = true,  depot_v2_enabled = true    (v2 beside the running Depot)
-#   v2 only   depot_v1_enabled = false, depot_v2_enabled = true    (a new tenant with no v1)
-# At least one must be on (gke.tf).
-variable "depot_v1_enabled" {
-  type        = bool
-  default     = true
-  description = "Install the first-generation ingestion runtime. Set false only on a NEW project that runs Depot v2 alone. ⚠️ Turning it off where v1 is installed is not a supported teardown: it removes v1's database and identity binding from Terraform but leaves the runtime in the cluster."
-}
-
-# ── Depot v2, ENG-1021 — off by default ──────────────────────────────────────────
-variable "depot_v2_enabled" {
-  type        = bool
-  default     = false
-  description = "Stand up the second-generation ingestion runtime, beside the running Depot or (with depot_v1_enabled = false) on its own. Additive; false creates nothing."
-}
-
+# ── Depot v2 ─────────────────────────────────────────────────────────────────
 variable "depot_v2_chart_name" {
   type        = string
   default     = "depot-ingest-v2"
@@ -188,18 +168,12 @@ variable "depot_operator_image_digest" {
 variable "connector_image_name" {
   type        = string
   default     = "servicetitan"
-  description = "Connector image name inside this project's depot-connectors repository (pushed by IgniteIQ via the connector-push callback)."
+  description = "v1 connector image name, sent in the connector-push request only."
 }
 
 variable "connector_image_tag" {
   type        = string
-  description = "Pinned connector image tag (e.g. v0.5.0). The wizard supplies the current release; see igniteiq-depot manifest.json."
-}
-
-variable "workload_k8s_sa" {
-  type        = string
-  default     = "airbyte-admin"
-  description = "Cluster-internal Kubernetes service account the ingestion launcher gives connector pods (upstream JOB_KUBE_SERVICEACCOUNT — not chart-overridable, kubectl-only, never customer-facing). The module pre-creates this SA and binds Workload Identity to it; the name must match the runtime exactly."
+  description = "v1 connector image tag, sent in the connector-push request only. The wizard supplies it."
 }
 
 # ── Sizing (sensible defaults; overridable) ──────────────────────────────────

@@ -21,24 +21,6 @@ resource "google_project_iam_member" "depot_bq_job_user" {
   member  = "serviceAccount:${google_service_account.depot.email}"
 }
 
-# Workload Identity: the ingestion runtime's k8s SA impersonates depot-sa.
-# MUST wait for the cluster — the `<project>.svc.id.goog` identity pool that
-# local.wi_member references only comes into existence once a Workload-Identity
-# cluster is created (ordering trap surfaced in the first sandbox apply, ENG-258).
-resource "google_service_account_iam_member" "depot_wi" {
-  count              = local.v1
-  service_account_id = google_service_account.depot.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = local.wi_member
-
-  depends_on = [google_container_cluster.depot]
-}
-
-moved {
-  from = google_service_account_iam_member.depot_wi
-  to   = google_service_account_iam_member.depot_wi[0]
-}
-
 # ── IgniteIQ data-plane grants (Forge transforms, Vault queries) ─────────────
 # Dataset-scoped where possible; where it is not, the comment on the grant says why.
 # IgniteIQ's other standing identities: the Platform SA (below), the publisher
@@ -141,18 +123,12 @@ resource "google_project_iam_member" "platform_bq_metadata_viewer" {
   member  = "serviceAccount:${var.igniteiq_platform_sa}"
 }
 
-# ── Depot v2, ENG-1021. Everything below is additive and OFF unless
-# depot_v2_enabled = true; with it false an apply on a live tenant changes nothing. Names carry
-# `depot-v2` so they collide with nothing of the running Depot's.
-
-# ── Identity: the existing depot-sa ──────────────────────────────────────────
+# ── Depot v2 identity: the existing depot-sa ─────────────────────────────────
 # No new service account. Every component runs as one Kubernetes ServiceAccount,
 # bound to depot-sa, which already holds bigquery.jobUser and dataEditor. What it
-# gains is below: the secret roles and this binding. The ingestion runtime and the
-# relay already run as depot-sa, so they gain the same.
-# Same ordering trap as iam.tf: the identity pool exists only once the cluster does.
+# gains is below: the secret roles and this binding. The relay runs as depot-sa too.
+# The binding waits for the cluster: the identity pool exists only once the cluster does.
 resource "google_service_account_iam_member" "depot_v2_wi" {
-  count              = local.v2
   service_account_id = google_service_account.depot.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "serviceAccount:${var.project_id}.svc.id.goog[${local.v2_namespace}/${local.v2_ksa}]"
@@ -197,7 +173,6 @@ resource "google_artifact_registry_repository_iam_member" "depot_operator_chart_
 # ❓ Unverified end to end.
 
 resource "google_project_iam_custom_role" "depot_v2_secret_creator" {
-  count       = local.v2
   project     = var.project_id
   role_id     = "depotV2SecretCreator"
   title       = "Depot v2 — create secrets"
@@ -205,7 +180,6 @@ resource "google_project_iam_custom_role" "depot_v2_secret_creator" {
 }
 
 resource "google_project_iam_custom_role" "depot_v2_secret_owner" {
-  count   = local.v2
   project = var.project_id
   role_id = "depotV2SecretOwner"
   title   = "Depot v2 — manage its own secrets"
@@ -219,16 +193,14 @@ resource "google_project_iam_custom_role" "depot_v2_secret_owner" {
 }
 
 resource "google_project_iam_member" "depot_v2_secret_creator" {
-  count   = local.v2
   project = var.project_id
-  role    = google_project_iam_custom_role.depot_v2_secret_creator[0].id
+  role    = google_project_iam_custom_role.depot_v2_secret_creator.id
   member  = "serviceAccount:${google_service_account.depot.email}"
 }
 
 resource "google_project_iam_member" "depot_v2_secret_owner" {
-  count   = local.v2
   project = var.project_id
-  role    = google_project_iam_custom_role.depot_v2_secret_owner[0].id
+  role    = google_project_iam_custom_role.depot_v2_secret_owner.id
   member  = "serviceAccount:${google_service_account.depot.email}"
   condition {
     title      = "depot-v2 secrets only"

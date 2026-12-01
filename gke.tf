@@ -14,15 +14,8 @@ resource "google_container_cluster" "depot" {
   }
 
   # 🔴 R4. The cluster can be rebuilt, but not while a tenant is syncing, and a destroy here
-  # takes both engines with it. Protected for the same reason as the database.
+  # takes the engine with it. Protected for the same reason as the database.
   deletion_protection = true
-
-  lifecycle {
-    precondition {
-      condition     = var.depot_v1_enabled || var.depot_v2_enabled
-      error_message = "At least one of depot_v1_enabled and depot_v2_enabled must be true: a cluster with no ingestion runtime has nothing to run."
-    }
-  }
 
   depends_on = [google_project_service.enabled]
 }

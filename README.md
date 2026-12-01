@@ -16,7 +16,6 @@ Tracked as **ENG-252** (self-serve onboarding project).
 - Depot config database (Cloud SQL Postgres, private IP) — preserves cursor state
 - `depot-connectors` Artifact Registry repo (IgniteIQ pushes the pinned image in)
 - BigQuery datasets: `depot_raw`, `depot_internal`, `forge_staging`, `forge_intermediate`, `ontology`, `armory_monitor`
-- ServiceTitan credential **secret shells** (values written later, self-serve, in Studio)
 - IgniteIQ's standing access to your project:
   - `forge-runner` (transform): BigQuery `dataEditor` and `jobUser` on the **project**, so it can read and change every dataset in it. Project-wide because the transform creates datasets as it runs, which a dataset-scoped grant cannot do.
   - `vault-sa` (query): read-only on the `ontology` and `armory_monitor` datasets, plus permission to run query jobs in the project.
@@ -24,25 +23,21 @@ Tracked as **ENG-252** (self-serve onboarding project).
   - The publisher: write access to the `depot-connectors` repository, and nothing else.
   - A posture auditor: reads IAM bindings, org-policy settings and the names of secrets, service accounts and enabled APIs. Never data or secret values.
 - Write-only secret path for Studio credential vaulting (`secretVersionAdder`)
-- Depot ingestion runtime + connector registration + BigQuery destination + relay
+- Depot ingestion runtime (Depot v2), its operator, BigQuery sink and relay
 - Two completion callbacks to IgniteIQ (connector-push pre-flight, infra-ready)
 
 ## Nomenclature
 This is a **customer-facing** artifact: everything you configure and every
 resource that lands in your project is Depot/Forge/Vault-branded — no vendor
-names in the variables, the commands, the tfvars, or the GCP console. The one
-exception is a handful of **cluster-internal, kubectl-only names** inside
-`scripts/depot_bootstrap.sh` (the ingestion runtime's workload service account
-`airbyte-admin` and the chart-generated `airbyte-auth-secrets`) — these are
-fixed by the upstream chart and never surface in anything you set or see in the
-console. See the "boundary P" note in the design doc.
+names in the variables, the commands, the tfvars, or the GCP console.
 
 ## Prerequisites (IgniteIQ-hosted — referenced by the module/callbacks)
 > IgniteIQ-side artifacts the module + callbacks rely on. Nothing for you to set up.
-- **Depot ingestion runtime** (connector image, Helm chart, and relay image) is
-  delivered as **in-project OCI artifacts**: the `connector-push` callback copies
-  all three into your own `depot-connectors` repo (nothing pulled from a public
-  registry). The bootstrap installs the chart via `oci://<project>/depot-connectors/depot-ingest`.
+- **Depot ingestion runtime** (the Depot v2 chart, its worker image, the operator
+  and the relay image) is delivered as **in-project OCI artifacts**: the
+  `connector-push` callback copies them into your own `depot-connectors` repo, and
+  the bootstrap installs the chart from there. The engine's server and
+  control-plane images still come from their public registry.
 - **IgniteIQ's connector-publisher account** (`igniteiq_publisher_sa` in terraform.tfvars), which the connector-push callback uses
   to write those artifacts into your `depot-connectors` repo (write-only).
 - Platform callbacks `POST /api/onboarding/connector-push` and
@@ -51,8 +46,8 @@ console. See the "boundary P" note in the design doc.
 ## Status
 `terraform validate` clean and **applied end-to-end on a real project** — the
 full chain (module → connector-push → GKE + Cloud SQL bootstrap → infra-ready)
-passed in the ENG-258 sandbox validation (2026-07-13). The three ordering traps
-(PSA→SQL, WI-binding→cluster, auth-off→register→auth-on) are handled.
+passed in the ENG-258 sandbox validation (2026-07-13). The ordering traps
+(PSA→SQL, WI-binding→cluster) are handled.
 
 ## Launch it (normally the Studio wizard drives this)
 The wizard shows a **"Deploy to Google Cloud"** button — a Cloud Shell deep link
@@ -66,19 +61,12 @@ bash scripts/bootstrap_state.sh    # create the customer-owned state bucket (D3)
 bash scripts/ensure_terraform.sh   # install Terraform if Cloud Shell lacks it
 terraform init && terraform apply  # ~15–20 min
 
-### Ingestion runtimes — `depot_v1_enabled`, `depot_v2_enabled`
+### Ingestion runtime
 
-| Shape | `depot_v1_enabled` | `depot_v2_enabled` | Use |
-|---|---|---|---|
-| v1 only | `true` (default) | `false` (default) | every existing deployment |
-| both | `true` | `true` | Depot v2 installed beside the running Depot |
-| v2 only | `false` | `true` | a new project that runs Depot v2 alone |
-
-With both on, the v2 bootstrap points the existing relay at Depot v2 and registers it;
-the running Depot keeps serving until IgniteIQ switches the tenant over. With v2 only,
-nothing of the first-generation runtime is installed, the v2 bootstrap deploys the relay,
-and the tenant is registered on Depot v2 directly. Turning `depot_v1_enabled` off where
-it is already installed is **not** a supported teardown.
+Every project runs Depot v2. The first-generation runtime (v1) is no longer created or
+managed here. On projects that had it, `v1_retirement.tf` makes Terraform forget its
+resources without deleting them, and removing them is the per-tenant decommission in
+igniteiq-docs `depot-filament-deployment.md`, section 7.1. That needs Terraform 1.7 or later.
 
 ### Deploy mode — `IGNITEIQ_DEPLOY_MODE`
 

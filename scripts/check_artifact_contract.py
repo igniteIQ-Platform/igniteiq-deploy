@@ -81,13 +81,13 @@ def check(root: Path, c: dict) -> list[str]:
             f"    Must equal `name:` in igniteiq-depot charts/{target['chart_name']}/Chart.yaml."
         )
 
-    # The chart reference must be built from the same repo local, not a second literal.
-    ref = tf_local(lt, "chart_oci_ref")
+    # repo_url, which the artifact references in bootstrap.tf use, must be built from the repo local.
+    ref = tf_local(lt, "repo_url")
     if ref is None:
-        bad.append("locals.tf has no chart_oci_ref")
+        bad.append("locals.tf has no repo_url")
     elif "local.connector_repo" not in ref:
         bad.append(
-            f"locals.tf chart_oci_ref does not interpolate local.connector_repo: {ref!r}\n"
+            f"locals.tf repo_url does not interpolate local.connector_repo: {ref!r}\n"
             f"    A second literal for the same repository is how the two stop matching."
         )
     return bad
@@ -104,9 +104,9 @@ def self_test() -> int:
     }
 
     def build(tmp: Path, repo="depot-connectors", image="servicetitan",
-              chart="depot-ingest", ref='oci://${local.connector_repo}/x'):
+              chart="depot-ingest", ref='r/${local.connector_repo}'):
         (tmp / "locals.tf").write_text(
-            f'locals {{\n  connector_repo  = "{repo}"\n  chart_oci_ref   = "{ref}"\n}}\n')
+            f'locals {{\n  connector_repo  = "{repo}"\n  repo_url        = "{ref}"\n}}\n')
         (tmp / "variables.tf").write_text(
             f'variable "connector_image_name" {{\n  type = string\n  default     = "{image}"\n}}\n'
             f'variable "depot_chart_name" {{\n  type = string\n  default     = "{chart}"\n}}\n')
@@ -126,8 +126,8 @@ def self_test() -> int:
     expect(run(image="source-servicetitan"), True, "using the manifest slug as the image name fails")
     expect(run(chart="other"), True, "a renamed chart fails")
     # The one that is easy to write and wrong: a hardcoded second copy of the repo name.
-    expect(run(ref="oci://us-central1-docker.pkg.dev/p/depot-connectors/x"), True,
-           "a chart_oci_ref with a hardcoded repo fails even when the string is currently right")
+    expect(run(ref="us-central1-docker.pkg.dev/p/depot-connectors"), True,
+           "a repo_url with a hardcoded repo fails even when the string is currently right")
 
     with tempfile.TemporaryDirectory() as d:
         if not check(Path(d), c):

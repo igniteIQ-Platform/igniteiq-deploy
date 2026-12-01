@@ -48,13 +48,12 @@ python3 scripts/check_provision_parity.py --self-test
 python3 scripts/check_provision_parity.py --project <proj> --slug <slug> --tfvars <path>
 ```
 
-## 🔴 The three ordering traps
+## 🔴 The ordering traps
 
-All three are encoded in `depends_on` or script sequence, surfaced in the ENG-258 sandbox apply. If you refactor, preserve them — each fails without naming its cause.
+Both are encoded in `depends_on`, surfaced in the ENG-258 sandbox apply. If you refactor, preserve them. Each fails without naming its cause.
 
 1. **PSA range + peering before the SQL instance**, or the instance never gets a private IP. `network.tf` states it; the `depends_on` is on the instance in `cloudsql.tf`.
-2. **Workload Identity binding after the cluster.** The `<project>.svc.id.goog` pool that `local.wi_member` references does not exist until a WI-enabled cluster does. `iam.tf` `depot_wi` depends on `google_container_cluster.depot`.
-3. **Auth off → register the connector → auth on.** The chart installs with auth disabled, the connector is registered over a port-forward, then auth comes on for the relay. Reordering leaves an unregistered connector or unreachable relay.
+2. **Workload Identity bindings after the cluster.** The `<project>.svc.id.goog` pool does not exist until a WI-enabled cluster does. The bindings in `iam.tf` depend on `google_container_cluster.depot`.
 
 ## Traps where the tooling lies
 
@@ -78,9 +77,9 @@ An entry does **not** hide a finding — the check still prints it, marked ACCEP
 ## Do not
 
 - Don't commit customer identifiers, project ids or SA emails — this repo is public.
-- Don't introduce vendor names into anything a customer configures or sees. The only exception is cluster-internal, kubectl-only names fixed by the upstream chart in `depot_bootstrap.sh`.
+- Don't introduce vendor names into anything a customer configures or sees.
 - Don't commit `terraform.tfvars` (gitignored) or any state file.
-- Don't make the runtime pull from a public registry — the connector-push callback copies every runtime OCI artifact (and with Depot v2, its chart and operator) into the customer's own `depot-connectors` repo.
+- Don't add a public-registry pull to the runtime. The connector-push callback copies the chart, worker, operator and relay into the customer's own `depot-connectors` repo. The engine's server and control-plane images are the one exception today (`depot_v2_engine_image_repo`).
 - Don't revoke an IAM binding to satisfy the parity check. Add the correct grant; record the wider one as an exception.
 
 ## Housekeeping

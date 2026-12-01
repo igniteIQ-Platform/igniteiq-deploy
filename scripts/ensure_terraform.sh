@@ -8,7 +8,7 @@
 # Shell). Idempotent: no-op if a compatible terraform is already present.
 set -euo pipefail
 
-# Module requires >= 1.5 (versions.tf). Pin a known-good release.
+# Module requires >= 1.7 (versions.tf). Pin a known-good release.
 TF_VERSION="${TF_VERSION:-1.9.8}"
 
 if command -v terraform >/dev/null 2>&1; then

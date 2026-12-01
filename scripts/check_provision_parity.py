@@ -7,8 +7,8 @@
 ENG-433. A tenant was deployed white-glove on 2026-08-04 and FIVE separate
 provisioning steps were missed, every one of which this terraform declares correctly:
 
-    1. depot-sa's ST-secret secretAccessor grants          (secrets.tf st_depot_reader)
-    2. the four <slug>-servicetitan-* secret shells        (secrets.tf st)
+    1. depot-sa's ST-secret secretAccessor grants          (v1, retired)
+    2. the four <slug>-servicetitan-* secret shells        (v1, retired)
     3. platform SA secretmanager.secretVersionAdder        (iam.tf platform_secret_version_adder)
     4. platform SA bigquery jobUser/dataViewer/metadataViewer (iam.tf platform_bq_*)
     5. forge SA project-level bigquery.dataEditor          (iam.tf forge_data_editor)
@@ -80,30 +80,6 @@ def _hcl_bodies(src: str, kind: str) -> list[tuple[str, str]]:
 def _attr(body: str, name: str) -> str | None:
     m = re.search(rf'^\s*{re.escape(name)}\s*=\s*(.+?)\s*$', body, re.M)
     return m.group(1).strip() if m else None
-
-
-def _bool_var_default(src: str, name: str) -> bool:
-    """variable "x" { default = true|false } -> that bool; absent -> False."""
-    for vname, body in _hcl_bodies(src.replace('resource "', 'resource "x" "').replace("variable ", 'resource "variable" '), "variable"):
-        if vname.strip('"') == name:
-            return (_attr(body, "default") or "false").strip() == "true"
-    return False
-
-
-# The Depot v2 resources ride in the same files, gated on depot_v2_enabled: a
-# `count = local.v2` or a `for_each` that branches on `var.depot_v2_enabled` (ENG-1021). With
-# the flag off, Terraform creates none of them, so the spec must derive none of them — else
-# every tenant reads as missing a set of grants and secrets it was never meant to have.
-# Off is the only state this check models: it reads variable DEFAULTS, not a tenant's
-# tfvars, so the first tenant to flip the flag also needs this check taught to derive the
-# v2 set (its secrets ride local.v2_secrets, not the ServiceTitan fields) — until then it
-# would under- and mis-derive for that tenant, and the self-test says so.
-_V2_GATES = ("local.v2", "var.depot_v2_enabled")
-
-
-def _v2_gated(body: str) -> bool:
-    gate = f"{_attr(body, 'count') or ''} {_attr(body, 'for_each') or ''}"
-    return any(g in gate for g in _V2_GATES)
 
 
 def _var_defaults(src: str) -> dict[str, str]:
@@ -185,7 +161,6 @@ class Spec:
         locals_ = (root / "locals.tf").read_text()
 
         self.project, self.slug = project, slug
-        self.v2_enabled = _bool_var_default(variables, "depot_v2_enabled")
         self.vars = _var_defaults(variables)
         self.var_lists = _var_list_defaults(variables)
         # Overlay the identities. A missing one is an error, never an empty expansion: a
@@ -200,16 +175,20 @@ class Spec:
                 self.var_lists[n] = list(v)
             else:
                 self.vars[n] = v
-        self.st_fields = _list_local(locals_, "st_secret_fields")
+        self.locals_ = locals_
         self.sa_emails = {
             n: f"{_attr(b, 'account_id').strip(chr(34))}@{project}.iam.gserviceaccount.com"
             for n, b in _hcl_bodies(iam, "google_service_account")
         }
 
+        # Project custom roles: a grant names one by reference, and a live policy by its full id.
+        self.custom_roles = {
+            n: f"projects/{project}/roles/{_attr(b, 'role_id').strip(chr(34))}"
+            for n, b in _hcl_bodies(iam, "google_project_iam_custom_role")
+        }
+
         self.project_iam: set[tuple[str, str]] = set()
         for _, body in _hcl_bodies(iam, "google_project_iam_member"):
-            if self._off(body):
-                continue
             role, member = _attr(body, "role"), _attr(body, "member")
             if role and member:
                 for one in self._expand(body, member):
@@ -217,8 +196,6 @@ class Spec:
 
         self.dataset_iam: set[tuple[str, str, str]] = set()
         for _, body in _hcl_bodies(iam, "google_bigquery_dataset_iam_member"):
-            if self._off(body):
-                continue
             ds, role, member = _attr(body, "dataset_id"), _attr(body, "role"), _attr(body, "member")
             if ds and role and member:
                 m = re.search(r'datasets\["([^"]+)"\]', ds)
@@ -227,32 +204,34 @@ class Spec:
                     self.dataset_iam.add((name, self._resolve(role), one))
 
         self.secrets: set[str] = set()
-        self.secret_iam: set[tuple[str, str, str]] = set()
-        for _, body in _hcl_bodies(secrets, "google_secret_manager_secret"):
-            if self._off(body):
-                continue
+        self.secret_ids: dict[str, str] = {}  # `google_secret_manager_secret.x` or `...x["k"]` -> id
+        for name, body in _hcl_bodies(secrets, "google_secret_manager_secret"):
             sid = _attr(body, "secret_id")
             if not sid:
                 continue
-            if "each.value" in sid:
-                for f in self.st_fields:
-                    self.secrets.add(self._resolve(sid).replace("${each.value}", f))
-            else:
-                self.secrets.add(self._resolve(sid))
+            keys = self._for_each_keys(body) if "each.value" in sid else [None]
+            for k in keys:
+                one = self._resolve(sid.replace("${each.value}", k) if k else sid)
+                self.secrets.add(one)
+                self.secret_ids[f'google_secret_manager_secret.{name}' + (f'["{k}"]' if k else "")] = one
+        self.secret_iam: set[tuple[str, str, str]] = set()
         for _, body in _hcl_bodies(secrets, "google_secret_manager_secret_iam_member"):
-            if self._off(body):
+            role, member, ref = _attr(body, "role"), _attr(body, "member"), _attr(body, "secret_id")
+            if not (role and member and ref):
                 continue
-            role, member = _attr(body, "role"), _attr(body, "member")
-            if not (role and member):
-                continue
-            # for_each over the ST secrets -> one grant per shell
-            targets = sorted(s for s in self.secrets if "-servicetitan-" in s) if "each.value" in (_attr(body, "secret_id") or "") else sorted(self.secrets)
-            for t in targets:
-                self.secret_iam.add((t, self._resolve(role), self._resolve(member)))
+            target = self.secret_ids.get(ref.removesuffix(".secret_id"))
+            if target is None:
+                raise RuntimeError(f"secret_id `{ref}` does not name a secret this check derived")
+            self.secret_iam.add((target, self._resolve(role), self._resolve(member)))
 
-    def _off(self, body: str) -> bool:
-        """A Depot v2 resource while depot_v2_enabled is false: not provisioned, so not expected."""
-        return _v2_gated(body) and not self.v2_enabled
+    def _for_each_keys(self, body: str) -> list[str]:
+        """for_each = toset(local.x) -> the values of local.x. Raises rather than deriving none."""
+        fe = _attr(body, "for_each") or ""
+        m = re.search(r"local\.([A-Za-z0-9_]+)", fe)
+        vals = _list_local(self.locals_, m.group(1)) if m else []
+        if not vals:
+            raise RuntimeError(f"for_each over `{fe.strip()}` could not be resolved to a list of values")
+        return vals
 
     def _expand(self, body: str, raw: str) -> list[str]:
         """One member, or N of them when the resource is for_each'd over a variable set.
@@ -276,6 +255,9 @@ class Spec:
 
     def _resolve(self, raw: str) -> str:
         v = raw.strip().strip('"')
+        for name, role_id in self.custom_roles.items():
+            if v == f"google_project_iam_custom_role.{name}.id":
+                return role_id
         v = v.replace("${var.project_id}", self.project).replace("${var.slug}", self.slug)
         for name, val in self.vars.items():
             v = v.replace(f"${{var.{name}}}", val)
@@ -494,11 +476,16 @@ def self_test() -> int:
         problems.append("did not derive the 3 platform BigQuery grants (gap 4)")
     if not any("dataEditor" in r and "forge-runner" in m for r, m in spec.project_iam):
         problems.append("did not derive forge dataEditor (gap 5)")
-    st = {s for s in spec.secrets if "-servicetitan-" in s}
-    if st != {f"acme-servicetitan-{f}" for f in ("client-id", "client-secret", "app-key", "tenant-id")}:
-        problems.append(f"ST secret shells wrong: {sorted(st)} (gap 2)")
-    if not any("secretAccessor" in r and "depot-sa" in m for _, r, m in spec.secret_iam):
-        problems.append("did not derive depot-sa secretAccessor on the ST secrets (gap 1)")
+    v2_names = _list_local(spec.locals_, "v2_secrets")
+    want_secrets = {"depot-relay-secret-acme"} | {f"depot-v2-{n}-acme" for n in v2_names}
+    if not v2_names or spec.secrets != want_secrets:
+        problems.append(f"secrets wrong: {sorted(spec.secrets)}, expected {sorted(want_secrets)}")
+    for sec in ("depot-v2-client-secret-acme", "depot-relay-secret-acme"):
+        if not any(t == sec and "secretAccessor" in r and "depot-sa" in m for t, r, m in spec.secret_iam):
+            problems.append(f"did not derive depot-sa secretAccessor on {sec}")
+    for role_id in ("depotV2SecretCreator", "depotV2SecretOwner"):
+        if not any(r == f"projects/acme-igniteiq-data/roles/{role_id}" and "depot-sa" in m for r, m in spec.project_iam):
+            problems.append(f"did not derive depot-sa's {role_id} grant")
     if not any(ds == "ontology" and "dataViewer" in r for ds, r, _ in spec.dataset_iam):
         problems.append("did not derive the dataset-scoped ontology dataViewer grant")
 
@@ -515,15 +502,7 @@ def self_test() -> int:
     if want_forge < 1 or got_forge != want_forge:
         problems.append(f"forge dataEditor derived for {got_forge} SA(s), expected {want_forge}")
 
-    # Depot v2 is off by default and must contribute nothing: every one of its names
-    # carries depot-v2 / depotV2, so one search over everything derived settles it.
-    derived = json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.secret_iam), sorted(spec.dataset_iam)])
-    if spec.v2_enabled:
-        problems.append("depot_v2_enabled defaults to true; the gate check assumes a default of false")
-    if "depot-v2" in derived or "depotV2" in derived or "depot_v2" in derived:
-        problems.append("derived a Depot v2 grant or secret while depot_v2_enabled is false (ENG-1021 gate)")
-
-    if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):
+    if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.secret_iam), sorted(spec.dataset_iam)]):
         problems.append("unresolved terraform interpolation left in the derived spec")
 
     # Negative test: drop one expectation and confirm the comparison would flag it.
@@ -538,7 +517,7 @@ def self_test() -> int:
         return 1
 
     print(f"self-test PASS — derived {len(spec.project_iam)} project IAM, {len(spec.dataset_iam)} dataset IAM, "
-          f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM from the .tf files, all five ENG-433 gaps covered.")
+          f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM from the .tf files.")
     return 0
 
 

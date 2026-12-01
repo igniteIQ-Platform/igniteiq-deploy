@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Installs Depot v2, creates its BigQuery sink, and points the tenant's one relay at
-# it: updating the relay the running Depot's bootstrap deployed, or, on a project
-# with no running Depot (DEPLOY_RELAY=1), deploying it. Then registers the engine
-# with infra-ready. Registering is not switching: a tenant already on the running
-# Depot stays on it, and only a tenant that never registered starts on v2.
+# Installs Depot v2, creates its BigQuery sink, and points the tenant's one relay at it,
+# deploying the relay if the project has none. Then registers the engine with infra-ready.
 #
 # Secret values are never passed as arguments, logged or written to disk.
 # They are piped to each tool on stdin.
@@ -73,10 +70,10 @@ ingest:
         iam.gke.io/gcp-service-account: "${DEPOT_SA}"
 YAML
 
-# The server and control-plane images come from their public registry, the chart's defaults,
-# as the running Depot's runtime images do. ENGINE_IMAGE_REPO repoints them at a mirror that
-# already holds depot-v2-{server,control-plane}; nothing publishes them there today. The worker
-# is IgniteIQ-built and is set below, from this project's own repository.
+# The server and control-plane images come from their public registry, the chart's defaults.
+# ENGINE_IMAGE_REPO repoints them at a mirror that already holds depot-v2-{server,control-plane}.
+# Nothing publishes them there today. The worker is IgniteIQ-built and is set below, from this
+# project's own repository.
 if [[ -n "${ENGINE_IMAGE_REPO:-}" ]]; then
   cat >"${IMAGES}" <<YAML
 ingest:
@@ -194,22 +191,25 @@ if [[ "${SKIP_RELAY:-0}" == "1" ]]; then
   exit 0
 fi
 
-# There is ONE relay per tenant. The same image serves both engines: it forwards v2 paths
-# to the engine and everything else to the running Depot, and runs with either alone. Its
-# URL and RELAY_SECRET are the tenant's, whichever engine is behind it, which is why no
-# second relay secret exists for v2. The engine's client secret is mounted as a FILE: the
-# relay exchanges it for the engine's token and never logs it, and a file keeps it out of
-# the service's environment and its revision description. The relay reads it from Secret
-# Manager itself; this only checks it exists.
+# There is ONE relay per tenant. It forwards v2 paths to the engine, and on a tenant v1 has
+# not yet been decommissioned from, everything else to v1. Its URL and RELAY_SECRET are the
+# tenant's, which is why no second relay secret exists for v2. The engine's client secret is
+# mounted as a FILE: the relay exchanges it for the engine's token and never logs it, and a
+# file keeps it out of the service's environment and its revision description. The relay
+# reads it from Secret Manager itself. This only checks it exists.
 [[ "$(gcloud secrets versions describe latest --secret="depot-v2-client-secret-${SLUG}" \
   --project="${PROJECT_ID}" --format='value(state)')" == "ENABLED" ]] || die "depot-v2-client-secret-${SLUG} has no enabled version"
 V2_ENV="DEPOT_V2_INTERNAL_URL=http://${ILB_IP}:8080,DEPOT_V2_CLIENT_SECRET_FILE=/secrets/client-secret"
 V2_SECRETS="/secrets/client-secret=depot-v2-client-secret-${SLUG}:latest"
 
-if gcloud run services describe depot-relay --project="${PROJECT_ID}" --region="${REGION}" --format='value(name)' >/dev/null 2>&1; then
-  # Beside the running Depot: depot_bootstrap.sh deployed it, so ADD the v2 settings and set
-  # the image. A relay built before v2 routing sends v2 paths to the running Depot, which
-  # answers 200 with HTML (ENG-1119); RELAY_IMAGE is the copy connector_push just refreshed.
+# Listing prints nothing when the relay is absent and fails on a real error, so a failed
+# lookup stops here instead of deploying over a live relay.
+RELAY_FOUND="$(gcloud run services list --project="${PROJECT_ID}" --region="${REGION}" \
+  --filter="metadata.name=depot-relay" --format='value(metadata.name)')"
+if [[ -n "${RELAY_FOUND}" ]]; then
+  # An existing relay (on older tenants, the one v1 deployed): ADD the v2 settings and set the
+  # image. A relay built before v2 routing answers v2 paths with 200 and HTML (ENG-1119).
+  # RELAY_IMAGE is the copy connector_push just refreshed.
   # 🔴 --service-account here too: a relay deployed without one runs as the default compute SA,
   # which cannot read the v2 secret mounted below, and the update fails (ENG-739, ENG-1233).
   # Idempotent where the relay already runs as ${DEPOT_SA}; corrects it where it does not.
@@ -217,11 +217,9 @@ if gcloud run services describe depot-relay --project="${PROJECT_ID}" --region="
     --image="${RELAY_IMAGE}" \
     --service-account="${DEPOT_SA}" \
     --update-env-vars="${V2_ENV}" --update-secrets="${V2_SECRETS}" --quiet >/dev/null
-elif [[ "${DEPLOY_RELAY:-0}" == "1" ]]; then
-  # v2 only: nothing deployed it. The flags are depot_bootstrap.sh's, with RELAY_SECRET
-  # mounted from Secret Manager rather than written into the environment.
-  # 🔴 --service-account is LOAD-BEARING, as in depot_bootstrap.sh: the default compute SA
-  # cannot read secrets (ENG-739).
+else
+  # No relay yet. RELAY_SECRET is mounted from Secret Manager, not written into the environment.
+  # 🔴 --service-account is LOAD-BEARING: the default compute SA cannot read secrets (ENG-739).
   log "deploying the relay"
   gcloud run deploy depot-relay --project="${PROJECT_ID}" --region="${REGION}" \
     --image="${RELAY_IMAGE}" \
@@ -230,8 +228,6 @@ elif [[ "${DEPLOY_RELAY:-0}" == "1" ]]; then
     --set-secrets="RELAY_SECRET=${RELAY_SECRET_NAME}:latest,${V2_SECRETS}" \
     --allow-unauthenticated --no-cpu-throttling --min-instances=1 \
     --network=default --subnet=default --vpc-egress=all-traffic --quiet >/dev/null
-else
-  die "no depot-relay service: with v1 on, the running Depot's bootstrap deploys it, and this only updates it"
 fi
 RELAY_URL="$(gcloud run services describe depot-relay --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
 [[ -n "${RELAY_URL}" ]] || die "the relay has no URL"
