@@ -49,7 +49,7 @@ for tool in gcloud kubectl helm python3 curl unzip; do
   command -v "${tool}" >/dev/null 2>&1 || missing+=("${tool}")
 done
 if [[ "${#missing[@]}" -gt 0 ]]; then
-  die "missing required tool(s): ${missing[*]}. Google Cloud Shell has them all; run this there, or install them."
+  die "missing required tool(s): ${missing[*]}. Google Cloud Shell has them all. Run this there, or install them."
 fi
 
 # Terraform signs in with Application Default Credentials, which `gcloud auth login` does not
@@ -71,7 +71,7 @@ code_hash() { printf '%s' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | c
 if [[ -n "${CODE}" ]]; then
   want="$(code_hash "${CODE}")"
   if [[ -f terraform.tfvars && -f "${CODE_MARK}" && "$(cat "${CODE_MARK}")" == "${want}" ]]; then
-    log "the settings for this code are already here; not fetching them again"
+    log "the settings for this code are already here, so not fetching them again"
   else
     bash scripts/fetch_config.sh "${CODE}" \
       || die "could not fetch your settings with that code, so nothing was changed. Check the code, or get a new one from the Studio wizard."
@@ -97,7 +97,7 @@ bash scripts/ensure_terraform.sh
 # State written to this directory by a `terraform init` that named no bucket is NOT copied
 # by the init below. Applying past it would plan to create everything a second time.
 if [[ -s terraform.tfstate ]]; then
-  die "found local Terraform state (terraform.tfstate) in this directory. It has to be moved into gs://$(state_bucket "${PROJECT_ID}") before deploying; contact IgniteIQ."
+  die "found local Terraform state (terraform.tfstate) in this directory. It has to be moved into gs://$(state_bucket "${PROJECT_ID}") before deploying. Contact IgniteIQ."
 fi
 # -reconfigure: take the bucket from this command and ignore any backend an earlier init
 # saved in .terraform/. It never copies state, which is the point: a checkout that was last

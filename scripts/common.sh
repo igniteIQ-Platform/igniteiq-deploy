@@ -6,7 +6,7 @@
 # when the key is absent. Returns 1 only when the file itself is missing.
 # Character classes, not \s: this runs in the customer's shell (see AGENTS.md).
 tfvars_get() {
-  local key="$1" file="${2:-${TFVARS_FILE:-terraform.tfvars}}"
+  local key="$1" file="${2:-terraform.tfvars}"
   [[ -f "${file}" ]] || return 1
   sed -nE "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\1/p" "${file}" | head -n 1
 }

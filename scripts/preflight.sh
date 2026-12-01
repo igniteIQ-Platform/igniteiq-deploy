@@ -9,8 +9,8 @@
 # The organization check below applies ONLY to self-serve, because the thing it
 # is really testing is the CALLER's identity, not the project's parent. Set
 # white-glove when an IgniteIQ operator runs the deploy as a service account.
-# The billing and domain-restricted-sharing checks apply to both modes and are
-# never skipped.
+# The billing, domain-restricted-sharing, default-network and access checks apply
+# to both modes and are never skipped.
 set -euo pipefail
 
 # shellcheck source=scripts/common.sh
@@ -133,16 +133,16 @@ else
   echo "[preflight] ✓ domain-restricted sharing not enforced"
 fi
 
-# 4) DEFAULT NETWORK — the module builds on the project's `default` VPC: the database's
+# 4) DEFAULT NETWORK. The module builds on the project's `default` VPC: the database's
 #    private range, the cluster and the relay all use it. An organization can switch off
 #    its automatic creation (compute.skipDefaultNetworkCreation), and the apply then fails
 #    minutes in on a network that was never going to exist.
 #
 #    Only a definite answer fails this check. On a brand-new project the Compute Engine API
-#    is not enabled yet, so the network cannot be looked up at all; that is normal, and the
+#    is not enabled yet, so the network cannot be looked up at all. That is normal, and the
 #    deploy enables the API, which creates the network unless the policy forbids it.
 NETWORK_FIX="
-    Fix — create it, then re-run:
+    Fix: create it, then re-run:
       gcloud services enable compute.googleapis.com --project=${PROJECT_ID}
       gcloud compute networks create default --subnet-mode=auto --project=${PROJECT_ID}
 "
@@ -189,4 +189,4 @@ else
   echo "[preflight] ✓ you have the access the deploy needs"
 fi
 
-echo "[preflight] checks passed (mode: ${DEPLOY_MODE}) — continue: bash scripts/bootstrap_state.sh"
+echo "[preflight] checks passed (mode: ${DEPLOY_MODE})"

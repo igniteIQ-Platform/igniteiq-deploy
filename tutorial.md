@@ -1,7 +1,7 @@
 # Deploy IgniteIQ into your Google Cloud project
 
 This Cloud Shell tutorial provisions the IgniteIQ **Depot** data stack inside
-**your own** GCP project. You run it as yourself — IgniteIQ never receives your
+**your own** GCP project. You run it as yourself. IgniteIQ never receives your
 Google credentials.
 
 ## Before you start
@@ -26,16 +26,16 @@ bash scripts/deploy.sh <your-code>
 ```
 This one command:
 1. downloads your settings (`terraform.tfvars`: your project ID and a short-lived
-   provisioning token) over HTTPS;
+   provisioning token) over HTTPS.
 2. checks your project is ready (organization, billing, sharing policy, network,
-   your access) and stops with instructions if something needs fixing first;
-3. creates a small storage bucket in **your** project to hold Terraform state;
-4. installs Terraform if Cloud Shell does not have it;
+   your access) and stops with instructions if something needs fixing first.
+3. creates a small storage bucket in **your** project to hold Terraform state.
+4. installs Terraform if Cloud Shell does not have it.
 5. shows you every resource it is about to create in your project.
 
 Review the list, then type `yes` to confirm. The deploy takes **15–20 minutes**
 (most of it is the cluster coming up). When it finishes, return to the IgniteIQ
-Studio tab — it detects completion automatically and walks you through
+Studio tab. It detects completion automatically and walks you through
 connecting your data.
 
 ## If something fails
@@ -43,7 +43,7 @@ Fix what the message describes, then run the command again without the code:
 ```bash
 bash scripts/deploy.sh
 ```
-It is safe to repeat; it continues where it left off. If the message says your
+It is safe to repeat, and it continues where it left off. If the message says your
 provisioning token was rejected, get a new code from the Studio wizard and run
 `bash scripts/deploy.sh <new-code>`.
 

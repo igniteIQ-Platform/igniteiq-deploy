@@ -55,4 +55,3 @@ fi
 
 mv "${TMP}" terraform.tfvars
 echo "[fetch-config] wrote terraform.tfvars."
-echo "[fetch-config] next: bash scripts/deploy.sh"

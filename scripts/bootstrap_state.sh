@@ -55,4 +55,4 @@ fi
 echo "[state] ensuring object versioning and public-access prevention on gs://${BUCKET}"
 gcloud storage buckets update "gs://${BUCKET}" --versioning --public-access-prevention --project="${PROJECT_ID}"
 
-echo "[state] gs://${BUCKET} is ready. Next: bash scripts/ensure_terraform.sh && terraform init -backend-config=\"bucket=${BUCKET}\""
+echo "[state] gs://${BUCKET} is ready"

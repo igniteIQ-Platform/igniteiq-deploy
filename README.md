@@ -58,7 +58,7 @@ https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://git
 The tutorial is one command, which is also the manual path:
 ```bash
 bash scripts/deploy.sh <one-time-code>   # settings → checks → state bucket → init → apply, ~15–20 min
-bash scripts/deploy.sh                   # re-run after a failure; safe to repeat
+bash scripts/deploy.sh                   # re-run after a failure, safe to repeat
 # → connector-push + infra-ready callbacks fire → Studio detects completion
 ```
 It runs these in order, and each still works by itself (from a clone with
@@ -96,8 +96,8 @@ customer runs the deploy as themselves, a personal-Gmail caller cannot perform a
 writes. When an IgniteIQ operator runs it, the caller is a service account in an
 org-backed project whose Gaia id resolves, so an org-less target project deploys fine.
 
-The **billing**, **domain-restricted-sharing** and **default-network** checks apply to
-both modes and are never skipped.
+The **billing**, **domain-restricted-sharing**, **default-network** and **access** checks
+apply to both modes and are never skipped.
 
 ```bash
 IGNITEIQ_DEPLOY_MODE=white-glove bash scripts/preflight.sh

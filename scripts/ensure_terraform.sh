@@ -14,7 +14,7 @@ set -euo pipefail
 # Lowest version the module accepts: keep in step with required_version in versions.tf.
 TF_MIN_VERSION="1.5.0"
 # The release installed when none is present.
-TF_VERSION="${TF_VERSION:-1.9.8}"
+TF_VERSION="1.9.8"
 
 tf_version() { terraform version 2>/dev/null | sed -nE 's/^Terraform v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1 || true; }
 
@@ -25,7 +25,7 @@ command -v terraform >/dev/null 2>&1 && have="$(tf_version)"
 if [[ -n "${have}" ]]; then
   if [[ "$(printf '%s\n%s\n' "${TF_MIN_VERSION}" "${have}" | sort -V | head -n 1)" != "${TF_MIN_VERSION}" ]]; then
     echo "[terraform] found v${have} at $(command -v terraform), but this module needs >= ${TF_MIN_VERSION}." >&2
-    echo "[terraform] Remove or upgrade it, then re-run; this script installs v${TF_VERSION} when none is present." >&2
+    echo "[terraform] Remove or upgrade it, then re-run. This script installs v${TF_VERSION} when none is present." >&2
     exit 1
   fi
   echo "[terraform] already installed: v${have}"
@@ -45,17 +45,11 @@ case "$(uname -m)" in
   *) echo "[terraform] unsupported arch $(uname -m); install manually from https://developer.hashicorp.com/terraform/install" >&2; exit 1 ;;
 esac
 
-# sha256 of each zip, copied from terraform_<version>_SHA256SUMS on releases.hashicorp.com.
-# Bumping TF_VERSION above means replacing both lines.
-case "${TF_VERSION}_${ARCH}" in
-  1.9.8_amd64) TF_SHA256="186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8" ;;
-  1.9.8_arm64) TF_SHA256="f85868798834558239f6148834884008f2722548f84034c9b0f62934b2d73ebb" ;;
-  *)
-    if [[ -z "${TF_SHA256:-}" ]]; then
-      echo "[terraform] no checksum is pinned for v${TF_VERSION} (${ARCH}). Set TF_SHA256 to the zip's sha256, or unset TF_VERSION." >&2
-      exit 1
-    fi
-    ;;
+# sha256 of each zip, from terraform_1.9.8_SHA256SUMS on releases.hashicorp.com.
+# Bumping TF_VERSION means replacing both.
+case "${ARCH}" in
+  amd64) TF_SHA256="186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8" ;;
+  arm64) TF_SHA256="f85868798834558239f6148834884008f2722548f84034c9b0f62934b2d73ebb" ;;
 esac
 
 ZIP="terraform_${TF_VERSION}_linux_${ARCH}.zip"
@@ -66,7 +60,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 curl -fsSL "${URL}" -o "${TMP}/tf.zip"
 if ! echo "${TF_SHA256}  ${TMP}/tf.zip" | sha256sum -c - >/dev/null 2>&1; then
-  echo "[terraform] checksum mismatch for ${ZIP}: refusing to install it. Re-run; if it repeats, contact IgniteIQ." >&2
+  echo "[terraform] checksum mismatch for ${ZIP}: refusing to install it. Re-run, and if it repeats, contact IgniteIQ." >&2
   exit 1
 fi
 unzip -o -q "${TMP}/tf.zip" -d "${TMP}"
