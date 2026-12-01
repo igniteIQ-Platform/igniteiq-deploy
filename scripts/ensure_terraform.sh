@@ -16,12 +16,13 @@ TF_MIN_VERSION="1.5.0"
 # The release installed when none is present.
 TF_VERSION="${TF_VERSION:-1.9.8}"
 
-if command -v terraform >/dev/null 2>&1; then
-  have="$(terraform version 2>/dev/null | sed -nE '1s/^Terraform v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' || true)"
-  if [[ -z "${have}" ]]; then
-    echo "[terraform] found $(command -v terraform) but could not read its version; remove it or fix it, then re-run." >&2
-    exit 1
-  fi
+tf_version() { terraform version 2>/dev/null | sed -nE 's/^Terraform v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1 || true; }
+
+# Cloud Shell puts a placeholder named terraform on PATH that only prints install
+# instructions. Anything that reports no version is treated as not installed.
+have=""
+command -v terraform >/dev/null 2>&1 && have="$(tf_version)"
+if [[ -n "${have}" ]]; then
   if [[ "$(printf '%s\n%s\n' "${TF_MIN_VERSION}" "${have}" | sort -V | head -n 1)" != "${TF_MIN_VERSION}" ]]; then
     echo "[terraform] found v${have} at $(command -v terraform), but this module needs >= ${TF_MIN_VERSION}." >&2
     echo "[terraform] Remove or upgrade it, then re-run; this script installs v${TF_VERSION} when none is present." >&2
@@ -60,7 +61,7 @@ esac
 ZIP="terraform_${TF_VERSION}_linux_${ARCH}.zip"
 URL="https://releases.hashicorp.com/terraform/${TF_VERSION}/${ZIP}"
 
-echo "[terraform] not found — installing v${TF_VERSION} (${ARCH}) from ${URL}"
+echo "[terraform] not found, installing v${TF_VERSION} (${ARCH}) from ${URL}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 curl -fsSL "${URL}" -o "${TMP}/tf.zip"
@@ -71,4 +72,10 @@ fi
 unzip -o -q "${TMP}/tf.zip" -d "${TMP}"
 sudo install -m 0755 "${TMP}/terraform" /usr/local/bin/terraform
 
-echo "[terraform] installed: $(terraform version | head -1)"
+# The install only helps if /usr/local/bin comes before any other terraform on PATH.
+hash -r
+if [[ "$(tf_version)" != "${TF_VERSION}" ]]; then
+  echo "[terraform] installed v${TF_VERSION} to /usr/local/bin, but $(command -v terraform) runs first. Put /usr/local/bin earlier on PATH, then re-run." >&2
+  exit 1
+fi
+echo "[terraform] installed: v${TF_VERSION}"
