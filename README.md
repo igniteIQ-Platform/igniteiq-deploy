@@ -43,7 +43,7 @@ console. See the "boundary P" note in the design doc.
   delivered as **in-project OCI artifacts**: the `connector-push` callback copies
   all three into your own `depot-connectors` repo (nothing pulled from a public
   registry). The bootstrap installs the chart via `oci://<project>/depot-connectors/depot-ingest`.
-- **`connector-publisher@igniteiq-dev`** SA that the connector-push callback uses
+- **IgniteIQ's connector-publisher account** (`igniteiq_publisher_sa` in terraform.tfvars), which the connector-push callback uses
   to write those artifacts into your `depot-connectors` repo (write-only).
 - Platform callbacks `POST /api/onboarding/connector-push` and
   `POST /api/onboarding/infra-ready`, then `onboarding-finalize` (ENG-259 / 254 / 255).

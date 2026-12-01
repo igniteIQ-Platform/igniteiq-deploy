@@ -104,31 +104,10 @@ resource "google_bigquery_dataset_iam_member" "vault_armory_monitor_viewer" {
   member     = "serviceAccount:${each.value}"
 }
 
-# ── address moves: single resource -> for_each instance ──────────────────────
-# Each live tenant's state (in the CUSTOMER's own GCS bucket) holds the
-# un-indexed addresses. Without these, the next `terraform apply` DESTROYS and
-# recreates each binding — a momentary revoke on a live Vault and a live Forge,
-# on a project whose dashboards are customer-facing. `moved` re-keys in state
-# with no API call. Safe to delete once every tenant has applied once.
-moved {
-  from = google_project_iam_member.forge_job_user
-  to   = google_project_iam_member.forge_job_user["forge-runner@igniteiq-core.iam.gserviceaccount.com"]
-}
-
-moved {
-  from = google_project_iam_member.forge_data_editor
-  to   = google_project_iam_member.forge_data_editor["forge-runner@igniteiq-core.iam.gserviceaccount.com"]
-}
-
-moved {
-  from = google_project_iam_member.vault_job_user
-  to   = google_project_iam_member.vault_job_user["vault-sa@igniteiq-dev.iam.gserviceaccount.com"]
-}
-
-moved {
-  from = google_bigquery_dataset_iam_member.vault_ontology_viewer
-  to   = google_bigquery_dataset_iam_member.vault_ontology_viewer["vault-sa@igniteiq-dev.iam.gserviceaccount.com"]
-}
+# ── address moves: removed 2026-11-30 (ENG-1301) ─────────────────────────────
+# The moved blocks that re-keyed the single forge/vault grants onto the dev and core
+# accounts are gone: those accounts no longer belong in a customer project. A state that
+# still holds an un-indexed address now plans to REMOVE that grant, which is the intent.
 
 # ── Write-only secret path (Studio credential vaulting) ──────────────────────
 # The Platform SA can ADD versions to this project's secrets but can NEVER read
