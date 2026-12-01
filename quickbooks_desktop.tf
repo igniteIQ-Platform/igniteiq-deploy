@@ -14,6 +14,15 @@
 # Everything here is additive. With the flag off, an apply on a live tenant changes nothing.
 # Both images come from this project's depot-connectors repository, pinned by digest.
 #
+# 🔴 Once on, a plan may not turn it off. The flag defaults to false, so a full apply that
+# leaves out this tenant's QuickBooks inputs would plan to delete everything below. Deleting
+# the landing bucket loses the only copy of records not yet loaded; regenerating the password
+# means retyping it into the Web Connector on the customer's server; regenerating the token
+# breaks the ingestion runtime's connection. So the bucket, the generated credentials, their
+# secrets and both services carry prevent_destroy, and such a plan fails before it changes
+# anything. To retire QuickBooks Desktop on purpose, remove those resources from state
+# (terraform state rm) and delete them outside Terraform.
+#
 # Nothing in this file touches QuickBooks or the customer's server. Registering the service
 # with the Web Connector (the .QWC file) and approving it in QuickBooks are done on that server,
 # by the customer.
@@ -63,6 +72,10 @@ resource "google_storage_bucket" "depot_landing" {
   force_destroy               = false
   labels                      = local.labels
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.enabled, google_project_service.qbd_storage]
 }
 
@@ -105,6 +118,10 @@ resource "random_password" "qbd" {
   for_each = var.quickbooks_desktop_enabled ? toset(["qbwc-password", "read-api-token"]) : toset([])
   length   = 48
   special  = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_secret_manager_secret" "qbd" {
@@ -114,6 +131,11 @@ resource "google_secret_manager_secret" "qbd" {
   replication {
     auto {}
   }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.enabled]
 }
 
@@ -123,6 +145,10 @@ resource "google_secret_manager_secret_version" "qbd" {
   for_each    = var.quickbooks_desktop_enabled ? toset(["qbwc-password", "read-api-token"]) : toset([])
   secret      = google_secret_manager_secret.qbd[each.key].id
   secret_data = random_password.qbd[each.key].result
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_secret_manager_secret_iam_member" "depot_qbwc_password_reader" {
@@ -198,6 +224,7 @@ resource "google_cloud_run_v2_service" "depot_qbwc" {
   }
 
   lifecycle {
+    prevent_destroy = true
     precondition {
       condition     = can(regex(local.qbd_digest_rule, var.quickbooks_desktop_qbwc_image_digest))
       error_message = "quickbooks_desktop_qbwc_image_digest must be the sha256 digest of the qbwc image in this project's depot-connectors repository (sha256:<64 hex>)."
@@ -279,6 +306,7 @@ resource "google_cloud_run_v2_service" "depot_read_api" {
   }
 
   lifecycle {
+    prevent_destroy = true
     precondition {
       condition     = can(regex(local.qbd_digest_rule, var.quickbooks_desktop_read_api_image_digest))
       error_message = "quickbooks_desktop_read_api_image_digest must be the sha256 digest of the read-api image in this project's depot-connectors repository (sha256:<64 hex>)."
