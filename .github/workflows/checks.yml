@@ -133,8 +133,8 @@ jobs:
           FAIL=0
           check() { # <want exit> <type> <actions>
             printf '{"resource_changes":[{"address":"x","mode":"managed","type":"%s","change":{"actions":%s}}]}' "$2" "$3" > "$RUNNER_TEMP/plan"
-            bash scripts/check_plan.sh "$RUNNER_TEMP/plan" >/dev/null 2>&1
-            got=$?
+            got=0
+            bash scripts/check_plan.sh "$RUNNER_TEMP/plan" >/dev/null 2>&1 || got=$?
             if [ "$got" != "$1" ]; then echo "::error::$2 $3 exited $got, want $1"; FAIL=1; fi
           }
           check 1 google_sql_database '["delete"]'
