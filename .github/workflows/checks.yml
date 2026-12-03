@@ -44,10 +44,10 @@ jobs:
   # when someone remembers, and this module executes in a customer's own GCP project, as
   # the customer, where we cannot reproduce a failure or roll it back.
   #
-  # ⚠️ `-backend=false` is REQUIRED, not a shortcut. backend.tf is deliberately commented
-  # out because state belongs in the customer's project and the bucket must exist before
-  # `terraform init` — bootstrap_state.sh rewrites the file at run time. Initialising a
-  # backend here would either fail or, worse, reach for state that is not ours.
+  # ⚠️ `-backend=false` is REQUIRED, not a shortcut. backend.tf is a partial gcs backend
+  # that names no bucket: state belongs in the customer's project, and the bucket is passed
+  # to `terraform init` at deploy time. Initialising a backend here would fail for want of a
+  # bucket or, worse, reach for state that is not ours.
   terraform:
     name: Terraform
     runs-on: ubuntu-latest
@@ -121,6 +121,30 @@ jobs:
           python-version: "3.12"
       - name: Prove the parity check can fail
         run: python3 scripts/check_provision_parity.py --self-test
+      # check_plan.sh is all that stops an unattended apply from deleting. A fake terraform
+      # feeds it plans: deletes and replaces must fail, forgets and null_resource replaces pass.
+      - name: Prove the plan guard can fail
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\ncat "$3"\n' > "$RUNNER_TEMP/bin/terraform"
+          chmod +x "$RUNNER_TEMP/bin/terraform"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          FAIL=0
+          check() { # <want exit> <type> <actions>
+            printf '{"resource_changes":[{"address":"x","mode":"managed","type":"%s","change":{"actions":%s}}]}' "$2" "$3" > "$RUNNER_TEMP/plan"
+            got=0
+            bash scripts/check_plan.sh "$RUNNER_TEMP/plan" >/dev/null 2>&1 || got=$?
+            if [ "$got" != "$1" ]; then echo "::error::$2 $3 exited $got, want $1"; FAIL=1; fi
+          }
+          check 1 google_sql_database '["delete"]'
+          check 1 google_sql_database '["delete","create"]'
+          check 1 google_sql_database '["create","delete"]'
+          check 0 google_sql_database '["create"]'
+          check 0 google_sql_database '["forget"]'
+          check 0 null_resource '["delete","create"]'
+          check 1 google_sql_database 'not json'
+          exit "$FAIL"
 
   # ── THE NAMES THIS MODULE EXPECTS TO ALREADY EXIST ──────────────────────────────────
   #

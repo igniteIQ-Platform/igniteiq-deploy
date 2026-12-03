@@ -61,6 +61,18 @@ Manual (from a clone with `terraform.tfvars` in place):
 bash scripts/bootstrap_state.sh    # create the customer-owned state bucket (D3)
 bash scripts/ensure_terraform.sh   # install Terraform if Cloud Shell lacks it
 terraform init && terraform apply  # ~15–20 min
+```
+
+Unattended (a runner, as the deployer):
+```bash
+terraform init -input=false -backend-config="bucket=<project_id>-igniteiq-tfstate"
+terraform plan -input=false -out=/tmp/plan
+bash scripts/check_plan.sh /tmp/plan   # fails if the plan deletes or replaces anything
+terraform apply -input=false /tmp/plan
+```
+`-input=false` makes a missing variable, such as one of IgniteIQ's five account names,
+fail at once instead of waiting for someone to type it. Keep the saved plan outside the
+repo: it holds generated passwords.
 
 ### Ingestion runtime — `depot_v2_enabled`
 
