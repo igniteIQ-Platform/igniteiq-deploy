@@ -178,14 +178,17 @@ class Spec:
     """The declared shape of a provisioned project, read out of the .tf files."""
 
     def __init__(self, project: str, slug: str, root: Path = REPO,
-                 identities: dict[str, str | list[str]] | None = None) -> None:
+                 identities: dict[str, str | list[str]] | None = None,
+                 v2_enabled: bool | None = None) -> None:
         iam = (root / "iam.tf").read_text()
         secrets = (root / "secrets.tf").read_text()
         variables = (root / "variables.tf").read_text()
         locals_ = (root / "locals.tf").read_text()
 
         self.project, self.slug = project, slug
-        self.v2_enabled = _bool_var_default(variables, "depot_v2_enabled")
+        # The module's default unless a caller says otherwise; the self-test forces it off to
+        # prove the ENG-1021 gate still drops every v2 resource.
+        self.v2_enabled = _bool_var_default(variables, "depot_v2_enabled") if v2_enabled is None else v2_enabled
         self.vars = _var_defaults(variables)
         self.var_lists = _var_list_defaults(variables)
         # Overlay the identities. A missing one is an error, never an empty expansion: a
@@ -515,12 +518,18 @@ def self_test() -> int:
     if want_forge < 1 or got_forge != want_forge:
         problems.append(f"forge dataEditor derived for {got_forge} SA(s), expected {want_forge}")
 
-    # Depot v2 is off by default and must contribute nothing: every one of its names
-    # carries depot-v2 / depotV2, so one search over everything derived settles it.
-    derived = json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.secret_iam), sorted(spec.dataset_iam)])
-    if spec.v2_enabled:
-        problems.append("depot_v2_enabled defaults to true; the gate check assumes a default of false")
-    if "depot-v2" in derived or "depotV2" in derived or "depot_v2" in derived:
+    # Depot v2 is the only runtime since v1 was retired (ENG-1355), so it is ON by default and
+    # must contribute its grants. Forced off, it must contribute nothing: the ENG-1021 gate is
+    # still in the module, and a gate nobody has watched drop anything is not evidence.
+    # Every v2 name carries depot-v2 / depotV2 / depot_v2, so one search settles each side.
+    def _v2_names(s: "Spec") -> bool:
+        derived = json.dumps([sorted(s.project_iam), sorted(s.secrets), sorted(s.secret_iam), sorted(s.dataset_iam)])
+        return any(k in derived for k in ("depot-v2", "depotV2", "depot_v2"))
+    if not spec.v2_enabled:
+        problems.append("depot_v2_enabled defaults to false; since ENG-1355 Depot v2 is the only runtime and must default on")
+    if not _v2_names(spec):
+        problems.append("derived no Depot v2 grant or secret with depot_v2_enabled on (its default)")
+    if _v2_names(Spec("acme-igniteiq-data", "acme", identities=fixture, v2_enabled=False)):
         problems.append("derived a Depot v2 grant or secret while depot_v2_enabled is false (ENG-1021 gate)")
 
     if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):

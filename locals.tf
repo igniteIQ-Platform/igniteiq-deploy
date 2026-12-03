@@ -4,7 +4,6 @@ locals {
   # callback into the depot-connectors repository — the image and the Helm chart
   # ride the same repo and the same publisher-writer / node-reader grants).
   connector_repo = "depot-connectors"
-  chart_oci_ref  = "oci://${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.depot_chart_name}"
 
   # ServiceTitan credential secret shells (values written later, self-serve, in
   # Studio → Connect ServiceTitan; this module only creates the empty shells).

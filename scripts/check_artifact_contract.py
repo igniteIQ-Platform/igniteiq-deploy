@@ -64,32 +64,10 @@ def check(root: Path, c: dict) -> list[str]:
             f"    are copied into. Our side splits them across two repos; here they share one."
         )
 
-    got = tf_var_default(vt, "connector_image_name")
-    if got != target["connector_image_name"]:
-        bad.append(
-            f"variables.tf connector_image_name default is {got!r}, contract expects "
-            f"{target['connector_image_name']!r}\n"
-            f"    ⚠️ Not the same string as the manifest slug ({c['connector']['manifest_slug']!r}),\n"
-            f"    and deliberately so. Do not 'fix' one to match the other."
-        )
-
-    got = tf_var_default(vt, "depot_chart_name")
-    if got != target["chart_name"]:
-        bad.append(
-            f"variables.tf depot_chart_name default is {got!r}, contract expects "
-            f"{target['chart_name']!r}\n"
-            f"    Must equal `name:` in igniteiq-depot charts/{target['chart_name']}/Chart.yaml."
-        )
-
-    # The chart reference must be built from the same repo local, not a second literal.
-    ref = tf_local(lt, "chart_oci_ref")
-    if ref is None:
-        bad.append("locals.tf has no chart_oci_ref")
-    elif "local.connector_repo" not in ref:
-        bad.append(
-            f"locals.tf chart_oci_ref does not interpolate local.connector_repo: {ref!r}\n"
-            f"    A second literal for the same repository is how the two stop matching."
-        )
+    # Depot v1's connector image and chart (connector_image_name, depot_chart_name,
+    # chart_oci_ref) left the module with v1 (ENG-1357): nothing here pulls them any more, so
+    # the only name the customer's Terraform still depends on is the repository. The contract
+    # keeps the v1 names until the depot side retires them (ENG-1357 step 4).
     return bad
 
 
@@ -103,13 +81,9 @@ def self_test() -> int:
         "connector": {"manifest_slug": "source-servicetitan"},
     }
 
-    def build(tmp: Path, repo="depot-connectors", image="servicetitan",
-              chart="depot-ingest", ref='oci://${local.connector_repo}/x'):
-        (tmp / "locals.tf").write_text(
-            f'locals {{\n  connector_repo  = "{repo}"\n  chart_oci_ref   = "{ref}"\n}}\n')
-        (tmp / "variables.tf").write_text(
-            f'variable "connector_image_name" {{\n  type = string\n  default     = "{image}"\n}}\n'
-            f'variable "depot_chart_name" {{\n  type = string\n  default     = "{chart}"\n}}\n')
+    def build(tmp: Path, repo="depot-connectors"):
+        (tmp / "locals.tf").write_text(f'locals {{\n  connector_repo  = "{repo}"\n}}\n')
+        (tmp / "variables.tf").write_text('variable "region" {\n  type = string\n}\n')
 
     def run(**kw):
         with tempfile.TemporaryDirectory() as d:
@@ -123,12 +97,6 @@ def self_test() -> int:
 
     expect(run(), False, "a consistent module passes")
     expect(run(repo="other"), True, "a renamed target repo fails")
-    expect(run(image="source-servicetitan"), True, "using the manifest slug as the image name fails")
-    expect(run(chart="other"), True, "a renamed chart fails")
-    # The one that is easy to write and wrong: a hardcoded second copy of the repo name.
-    expect(run(ref="oci://us-central1-docker.pkg.dev/p/depot-connectors/x"), True,
-           "a chart_oci_ref with a hardcoded repo fails even when the string is currently right")
-
     with tempfile.TemporaryDirectory() as d:
         if not check(Path(d), c):
             fails.append("an EMPTY module passed — absent files must not read as clean")
@@ -138,8 +106,8 @@ def self_test() -> int:
         for f in fails:
             print("  - " + f, file=sys.stderr)
         return 1
-    print("self-test OK — each name fails independently, a hardcoded repo fails even while "
-          "correct, and an empty module fails rather than passing vacuously")
+    print("self-test OK — a renamed target repo fails, and an empty module fails rather than "
+          "passing vacuously")
     return 0
 
 
@@ -162,7 +130,7 @@ def main() -> int:
         for b in bad:
             print("  - " + b)
         return 1
-    print("customer-side artifact contract OK — repo, image name, chart name and the OCI ref agree.")
+    print("customer-side artifact contract OK — the target repository agrees.")
     return 0
 
 
