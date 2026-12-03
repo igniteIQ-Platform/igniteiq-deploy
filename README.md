@@ -30,12 +30,8 @@ Tracked as **ENG-252** (self-serve onboarding project).
 ## Nomenclature
 This is a **customer-facing** artifact: everything you configure and every
 resource that lands in your project is Depot/Forge/Vault-branded — no vendor
-names in the variables, the commands, the tfvars, or the GCP console. The one
-exception is a handful of **cluster-internal, kubectl-only names** inside
-`scripts/depot_bootstrap.sh` (the ingestion runtime's workload service account
-`airbyte-admin` and the chart-generated `airbyte-auth-secrets`) — these are
-fixed by the upstream chart and never surface in anything you set or see in the
-console. See the "boundary P" note in the design doc.
+names in the variables, the commands, the tfvars, or the GCP console. (The first-generation runtime's
+bootstrap, which carried a few cluster-internal upstream names, was retired on 2026-12-03.)
 
 ## Prerequisites (IgniteIQ-hosted — referenced by the module/callbacks)
 > IgniteIQ-side artifacts the module + callbacks rely on. Nothing for you to set up.
@@ -66,19 +62,13 @@ bash scripts/bootstrap_state.sh    # create the customer-owned state bucket (D3)
 bash scripts/ensure_terraform.sh   # install Terraform if Cloud Shell lacks it
 terraform init && terraform apply  # ~15–20 min
 
-### Ingestion runtimes — `depot_v1_enabled`, `depot_v2_enabled`
+### Ingestion runtime — `depot_v2_enabled`
 
-| Shape | `depot_v1_enabled` | `depot_v2_enabled` | Use |
-|---|---|---|---|
-| v1 only | `true` (default) | `false` (default) | every existing deployment |
-| both | `true` | `true` | Depot v2 installed beside the running Depot |
-| v2 only | `false` | `true` | a new project that runs Depot v2 alone |
-
-With both on, the v2 bootstrap points the existing relay at Depot v2 and registers it;
-the running Depot keeps serving until IgniteIQ switches the tenant over. With v2 only,
-nothing of the first-generation runtime is installed, the v2 bootstrap deploys the relay,
-and the tenant is registered on Depot v2 directly. Turning `depot_v1_enabled` off where
-it is already installed is **not** a supported teardown.
+Depot v2 is the only ingestion runtime; `depot_v2_enabled` defaults to `true` and must stay on.
+The first-generation runtime (`depot_v1_enabled`) was retired from every deployment on
+2026-12-03. A `terraform.tfvars` that still sets `depot_v1_enabled` or `workload_k8s_sa` only
+draws an "undeclared variable" warning. On a new project the v2 bootstrap deploys the relay;
+on an existing one it updates the relay already there and keeps its secret.
 
 ### Deploy mode — `IGNITEIQ_DEPLOY_MODE`
 

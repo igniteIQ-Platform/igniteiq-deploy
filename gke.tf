@@ -46,8 +46,8 @@ resource "google_container_cluster" "depot" {
 
   lifecycle {
     precondition {
-      condition     = var.depot_v1_enabled || var.depot_v2_enabled
-      error_message = "At least one of depot_v1_enabled and depot_v2_enabled must be true: a cluster with no ingestion runtime has nothing to run."
+      condition     = var.depot_v2_enabled
+      error_message = "depot_v2_enabled must be true: Depot v2 is the only ingestion runtime (v1 was retired on 2026-12-03), and a cluster with no runtime has nothing to run."
     }
   }
 

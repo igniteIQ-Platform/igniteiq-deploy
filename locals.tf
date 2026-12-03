@@ -1,22 +1,10 @@
 locals {
-  # Kubernetes namespace + workload SA for the Depot ingestion runtime.
-  # NOTE: the workload SA name is fixed by the upstream ingestion runtime's
-  # internal launcher config (JOB_KUBE_SERVICEACCOUNT) and cannot be overridden
-  # by chart values. It is a cluster-INTERNAL, kubectl-only identity — never
-  # shown in Studio or the GCP console (ENG-260, boundary "P"). The pre-created
-  # SA + Workload Identity binding must match it exactly or connector pods fail.
-  depot_namespace = "depot"
-  depot_k8s_sa    = var.workload_k8s_sa
 
   # In-project OCI artifacts (both published by IgniteIQ via the connector-push
   # callback into the depot-connectors repository — the image and the Helm chart
   # ride the same repo and the same publisher-writer / node-reader grants).
-  connector_repo  = "depot-connectors"
-  connector_image = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.connector_image_name}:${var.connector_image_tag}"
-  chart_oci_ref   = "oci://${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.depot_chart_name}"
-
-  # Workload Identity member for the ingestion runtime's k8s SA.
-  wi_member = "serviceAccount:${var.project_id}.svc.id.goog[${local.depot_namespace}/${local.depot_k8s_sa}]"
+  connector_repo = "depot-connectors"
+  chart_oci_ref  = "oci://${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/${var.depot_chart_name}"
 
   # ServiceTitan credential secret shells (values written later, self-serve, in
   # Studio → Connect ServiceTitan; this module only creates the empty shells).
@@ -28,9 +16,10 @@ locals {
 
   # BigQuery datasets the pipeline reads/writes.
   bq_datasets = [
-    "depot_raw",      # landed source data
-    "depot_internal", # destination working set
-    "forge_staging",  # dbt staging
+    # Depot v1's depot_raw and depot_internal were dropped on 2026-12-03 (ENG-1354/ENG-1355).
+    # Depot v2 lands each source in its own depot_raw_<source>_<account>, which its bootstrap
+    # creates, so no raw dataset is declared here.
+    "forge_staging", # dbt staging
     "forge_intermediate",
     "ontology", # published marts/facts (Vault reads these)
     # dbt/elementary's run log. Forge's first run used to create it, so a Vault grant on it
@@ -47,9 +36,8 @@ locals {
 
   # ── Depot v2, ENG-1021 — see the gated resources in iam.tf, secrets.tf, cloudsql.tf,
   # bigquery.tf and bootstrap.tf ──
-  v1                 = var.depot_v1_enabled ? 1 : 0
   v2                 = var.depot_v2_enabled ? 1 : 0
-  v2_only            = !var.depot_v1_enabled && var.depot_v2_enabled ? 1 : 0 # v2 then deploys the relay itself
+  v2_only            = local.v2 # Depot v1 is gone (2026-12-03): every tenant is v2 only; the v2 bootstrap deploys the relay where none exists
   v2_namespace       = "depot-v2"
   v2_ksa             = "depot-v2-server" # the chart's ONE Kubernetes ServiceAccount, for every component
   operator           = var.depot_v2_enabled && var.depot_operator_chart_version != "" ? 1 : 0

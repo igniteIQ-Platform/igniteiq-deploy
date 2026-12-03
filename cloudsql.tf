@@ -69,26 +69,14 @@ resource "google_sql_database_instance" "depot" {
   depends_on = [google_service_networking_connection.depot_psa]
 }
 
-resource "google_sql_database" "depot" {
-  count    = local.v1
-  project  = var.project_id
-  name     = "db-depot"
-  instance = google_sql_database_instance.depot.name
-}
-
-# Every live tenant's state holds the un-indexed address; this re-keys it with no API call.
-moved {
-  from = google_sql_database.depot
-  to   = google_sql_database.depot[0]
-}
 
 # ── Depot v2, ENG-1021. Everything below is additive and OFF unless
 # depot_v2_enabled = true; with it false an apply on a live tenant changes nothing. Names carry
 # `depot-v2` so they collide with nothing of the running Depot's.
 
 # ── Databases, on the existing instance ──────────────────────────────────────
-# db-depot is never touched. The engine and its identity provider each get
-# their own. ❓ The engine against Cloud SQL Postgres 15 is unrun.
+# The engine and its identity provider each get their own database. (Depot v1's db-depot
+# was dropped with v1 on 2026-12-03, ENG-1333/ENG-1355.) ❓ The engine against Cloud SQL Postgres 15 is unrun.
 resource "google_sql_database" "depot_v2" {
   for_each = var.depot_v2_enabled ? toset(["db-depot-v2", "db-depot-v2-idp"]) : toset([])
   project  = var.project_id
