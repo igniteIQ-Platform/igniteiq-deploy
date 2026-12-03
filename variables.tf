@@ -130,23 +130,13 @@ variable "depot_chart_version" {
   description = "Pinned Depot ingestion chart version."
 }
 
-# ── Which ingestion runtimes this project runs ───────────────────────────────────
-# The three supported shapes:
-#   v1 only   depot_v1_enabled = true,  depot_v2_enabled = false   (the default; every tenant today)
-#   both      depot_v1_enabled = true,  depot_v2_enabled = true    (v2 beside the running Depot)
-#   v2 only   depot_v1_enabled = false, depot_v2_enabled = true    (a new tenant with no v1)
-# At least one must be on (gke.tf).
-variable "depot_v1_enabled" {
-  type        = bool
-  default     = true
-  description = "Install the first-generation ingestion runtime. Set false only on a NEW project that runs Depot v2 alone. ⚠️ Turning it off where v1 is installed is not a supported teardown: it removes v1's database and identity binding from Terraform but leaves the runtime in the cluster."
-}
-
-# ── Depot v2, ENG-1021 — off by default ──────────────────────────────────────────
+# ── Ingestion runtime: Depot v2, ENG-1021 ────────────────────────────────────────
+# Depot v1 (depot_v1_enabled) was retired on 2026-12-03 (ENG-1333, ENG-1355). A tfvars that
+# still sets depot_v1_enabled or workload_k8s_sa only draws an "undeclared variable" warning.
 variable "depot_v2_enabled" {
   type        = bool
-  default     = false
-  description = "Stand up the second-generation ingestion runtime, beside the running Depot or (with depot_v1_enabled = false) on its own. Additive; false creates nothing."
+  default     = true
+  description = "Stand up the Depot ingestion runtime (v2, the only runtime since Depot v1 was retired on 2026-12-03, ENG-1355). Must be true: gke.tf refuses a cluster with nothing to run."
 }
 
 variable "depot_v2_chart_name" {
@@ -196,11 +186,6 @@ variable "connector_image_tag" {
   description = "Pinned connector image tag (e.g. v0.5.0). The wizard supplies the current release; see igniteiq-depot manifest.json."
 }
 
-variable "workload_k8s_sa" {
-  type        = string
-  default     = "airbyte-admin"
-  description = "Cluster-internal Kubernetes service account the ingestion launcher gives connector pods (upstream JOB_KUBE_SERVICEACCOUNT — not chart-overridable, kubectl-only, never customer-facing). The module pre-creates this SA and binds Workload Identity to it; the name must match the runtime exactly."
-}
 
 # ── Sizing (sensible defaults; overridable) ──────────────────────────────────
 

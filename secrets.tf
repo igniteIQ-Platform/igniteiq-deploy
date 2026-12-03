@@ -2,10 +2,11 @@
 # later, self-serve, in Studio → Connect ServiceTitan (which uses the
 # write-only path granted in iam.tf). Shells must exist first because the
 # Platform SA can add versions but cannot create secrets.
-# v1 only: Depot v2 stores a connection's credentials itself, by the prefix in iam.tf.
+# Not tied to Depot v1, though it used to be gated on it: Studio writes these, and the relay reads
+# them to create a v2 ServiceTitan connection without the credentials leaving the project.
 
 resource "google_secret_manager_secret" "st" {
-  for_each  = var.depot_v1_enabled ? toset(local.st_secret_fields) : toset([])
+  for_each  = toset(local.st_secret_fields)
   project   = var.project_id
   secret_id = "${var.slug}-servicetitan-${each.value}"
   replication {
@@ -96,9 +97,10 @@ resource "google_secret_manager_secret_iam_member" "depot_v2_relay_reader" {
   member    = "serviceAccount:${google_service_account.depot.email}"
 }
 
-# v2 only: the v2 bootstrap deploys the relay, and mounts RELAY_SECRET from Secret Manager
-# instead of writing it into the service's environment as depot_bootstrap.sh does. depot-sa
-# reads it at start-up, so it needs this one secret.
+# Where the v2 bootstrap deploys the relay (a new tenant), it mounts RELAY_SECRET from Secret
+# Manager instead of writing it into the service's environment, so depot-sa reads this one
+# secret at start-up. Since v1's retirement every tenant carries the grant; on a live tenant
+# it is additive and unused until the relay itself is moved to the mount (ENG-1347).
 resource "google_secret_manager_secret_iam_member" "depot_v2_relay_secret_reader" {
   count     = local.v2_only
   project   = var.project_id
