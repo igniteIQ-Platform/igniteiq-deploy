@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Connector-push pre-flight (D1/C2). Asks IgniteIQ to publish the pinned Depot
-# runtime OCI artifacts — the connector image, the ingestion Helm chart, the relay,
-# and with Depot v2 its chart and operator — into this project's depot-connectors
+# runtime OCI artifacts — the relay, and Depot v2's chart and operator — into this
+# project's depot-connectors
 # repository, to which this project's Terraform has already granted the IgniteIQ
 # publisher SA write access. IgniteIQ holds no read access to the customer project
 # and reads only its own source artifacts — bytes flow IgniteIQ → customer,
@@ -16,10 +16,11 @@ RESP="$(mktemp)"
 trap 'rm -f "${RESP}"' EXIT
 
 echo "[connector-push] requesting Depot runtime artifacts → ${REGION}-docker.pkg.dev/${PROJECT_ID}/${TARGET_REPO}/"
-echo "[connector-push]   image: ${IMAGE_NAME}:${IMAGE_TAG}"
-echo "[connector-push]   chart: ${CHART_NAME}:${CHART_VERSION}"
+echo "[connector-push]   relay image (always)"
 
-body="{\"orgId\":\"${ORG_ID}\",\"projectId\":\"${PROJECT_ID}\",\"region\":\"${REGION}\",\"targetRepo\":\"${TARGET_REPO}\",\"imageName\":\"${IMAGE_NAME}\",\"imageTag\":\"${IMAGE_TAG}\",\"chartName\":\"${CHART_NAME}\",\"chartVersion\":\"${CHART_VERSION}\""
+# Depot v1's connector image and chart are no longer requested (ENG-1357): v1 was retired on
+# 2026-12-03. The platform accepts a request without them since igniteiq-platform#372.
+body="{\"orgId\":\"${ORG_ID}\",\"projectId\":\"${PROJECT_ID}\",\"region\":\"${REGION}\",\"targetRepo\":\"${TARGET_REPO}\""
 
 # Depot v2: the engine chart, and the operator chart with the image digest it runs, into the
 # same repository. Each group is sent only when set, so a tenant without v2 makes exactly the

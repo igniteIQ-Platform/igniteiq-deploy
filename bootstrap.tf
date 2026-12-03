@@ -4,13 +4,13 @@
 # design doc §5.1 (ordering traps) and §5.7 (connector distribution).
 
 # 1. Connector-push pre-flight (D1/C2). Once the depot-connectors repo + write
-#    grant exist, ask IgniteIQ to copy the pinned connector image into it. The
-#    runtime bootstrap depends on this, so the image is in-project before the
-#    cluster ever needs it.
+#    grant exist, ask IgniteIQ to copy the runtime artifacts into it: the relay image
+#    and Depot v2's chart, operator chart and operator image. The bootstrap depends on
+#    this, so they are in-project before the cluster ever needs them. (Depot v1's
+#    connector image and chart are no longer requested, ENG-1357.)
 resource "null_resource" "connector_push" {
   triggers = {
     repo = google_artifact_registry_repository.depot_connectors.id
-    tag  = var.connector_image_tag
     # Depot v2 (ENG-1085): a new chart version or operator digest must be copied in before
     # depot_v2_bootstrap re-runs and asks the cluster for it. Empty strings while v2 is off.
     v2_chart         = local.v2_chart_version
@@ -28,11 +28,6 @@ resource "null_resource" "connector_push" {
       PROJECT_ID        = var.project_id
       REGION            = var.region
       TARGET_REPO       = local.connector_repo
-      IMAGE_NAME        = var.connector_image_name
-      IMAGE_TAG         = var.connector_image_tag
-      # The chart is copied in the same request — same target repo, same grant.
-      CHART_NAME    = var.depot_chart_name
-      CHART_VERSION = var.depot_chart_version
       # Depot v2: the engine chart, the operator chart and the operator image, into the same
       # repo. All empty while depot_v2_enabled is false, and the script then sends none of them,
       # so a tenant without v2 makes the exact request it made before.

@@ -105,30 +105,19 @@ variable "igniteiq_vault_sas" {
 
 variable "igniteiq_publisher_sa" {
   type        = string
-  description = "IgniteIQ SA that pushes the pinned Depot connector image into this project's depot-connectors repository (write-only on that repo). See the connector-push callback. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ SA that pushes the Depot runtime artifacts (the relay image and Depot v2's charts and operator) into this project's depot-connectors repository (write-only on that repo). See the connector-push callback. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_publisher_sa))
     error_message = "igniteiq_publisher_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
   }
 }
 
-# ── Depot ingestion runtime artifacts (IgniteIQ-published, in-project) ───────
-# Both the connector image AND the ingestion Helm chart are OCI artifacts that
-# IgniteIQ publishes into THIS project's depot-connectors repository (via the
-# connector-push callback). The cluster pulls both from in-project — no public
-# Helm repo, no cross-project pull. Nothing vendor-named appears anywhere here.
-
-variable "depot_chart_name" {
-  type        = string
-  default     = "depot-ingest"
-  description = "Depot ingestion chart artifact name inside this project's depot-connectors repository (OCI Helm chart, published by IgniteIQ alongside the connector image)."
-}
-
-variable "depot_chart_version" {
-  type        = string
-  default     = "1.8.5"
-  description = "Pinned Depot ingestion chart version."
-}
+# ── Depot runtime artifacts (IgniteIQ-published, in-project) ─────────────────
+# Depot v2's charts, its operator and the relay image are OCI artifacts IgniteIQ publishes
+# into THIS project's depot-connectors repository (via the connector-push callback). The
+# cluster pulls them from in-project — no public Helm repo, no cross-project pull. Depot v1's
+# connector image and chart (connector_image_*, depot_chart_*) were retired with v1 (ENG-1357);
+# a tfvars that still sets them only draws an "undeclared variable" warning.
 
 # ── Ingestion runtime: Depot v2, ENG-1021 ────────────────────────────────────────
 # Depot v1 (depot_v1_enabled) was retired on 2026-12-03 (ENG-1333, ENG-1355). A tfvars that
@@ -174,18 +163,6 @@ variable "depot_operator_image_digest" {
   default     = "sha256:c5a51c65fb6da3d4d8abaac790e471dd3d1fe3866f9391bc3e623c883e93c87d"
   description = "sha256 digest of the operator image in this project's depot-connectors repository, pinned so the running operator is exactly the one IgniteIQ published. Required when depot_operator_chart_version is set."
 }
-
-variable "connector_image_name" {
-  type        = string
-  default     = "servicetitan"
-  description = "Connector image name inside this project's depot-connectors repository (pushed by IgniteIQ via the connector-push callback)."
-}
-
-variable "connector_image_tag" {
-  type        = string
-  description = "Pinned connector image tag (e.g. v0.5.0). The wizard supplies the current release; see igniteiq-depot manifest.json."
-}
-
 
 # ── Sizing (sensible defaults; overridable) ──────────────────────────────────
 
