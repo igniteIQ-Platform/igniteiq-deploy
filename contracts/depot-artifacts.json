@@ -1,13 +1,13 @@
 {
   "contract": "depot-artifacts",
-  "version": 1,
+  "version": 2,
   "byte_identical_in": [
     "igniteiq-platform",
     "igniteiq-depot",
     "igniteiq-deploy"
   ],
   "why": [
-    "Ingestion for a customer is three OCI artifacts that cross three repositories and two",
+    "Ingestion for a customer is a set of OCI artifacts that cross three repositories and two",
     "GCP projects. igniteiq-depot BUILDS and PUBLISHES them; igniteiq-platform COPIES them",
     "into the customer's project via the connector-push callback; igniteiq-deploy is the",
     "Terraform the CUSTOMER runs, and it expects them to already be there under exact names.",
@@ -17,22 +17,16 @@
     "customer's onboarding, in their project, where we cannot reproduce it. This file is the",
     "agreed set of names, and each side checks its own literals against it.",
     "",
-    "It deliberately does NOT own versions that legitimately move (the chart version, the",
-    "connector version). Those are read from their source of truth by the depot-side check.",
-    "What it owns is the NAMES, because a name is what silently stops matching."
+    "It deliberately does NOT own versions that legitimately move (the chart versions, the",
+    "worker version). Those are read from their source of truth by the depot-side check."
   ],
   "source": {
     "_": [
       "IgniteIQ's own registries. This is the BUILD registry and Platform copies FROM here.",
       "",
-      "⚠️ This is NOT a vote for the central distribution model. Decision 0002 proposes",
-      "DISTRIBUTED, and distributed does not mean N builds — it is one build to central, then",
-      "connector-release-sync copies that digest into each tenant registry. So these",
-      "coordinates are unchanged by 0002: they are where the single build lands, before fan-out.",
-      "",
-      "Two projects, not one (ENG-1173): the charts are CI-built into igniteiq-core with every",
-      "other CI build, while the connector images are still built in igniteiq-dev. `project` is",
-      "the connectors'; `chart_project` is the charts'.",
+      "Two projects, not one (ENG-1173): the charts, the operator and the worker are CI-built into",
+      "igniteiq-core, while connector-side service images (qbwc, read-api) are still built into",
+      "`project`/`connector_repo` in igniteiq-dev, which also holds the hand-built relay.",
       "",
       "The relay entry describes the hand-built copy a tier reads when depot_relay_source_tag is",
       "unset. A tier that sets it reads igniteiq-core/depot-relay at a pinned tag instead; core",
@@ -41,7 +35,10 @@
       "The Depot v2 worker (the engine's worker plus IgniteIQ's private connector catalog) is",
       "CI-built into igniteiq-core/depot-worker, TAGGED WITH THE depot-ingest-v2 CHART VERSION",
       "that names it. Platform copies it beside the chart; the tenant's bootstrap points the",
-      "chart's worker image at <tenant repo>/worker_image."
+      "chart's worker image at <tenant repo>/worker_image.",
+      "",
+      "Version 2 (2026-12-03, ENG-1357): Depot v1's connector image, chart and the tapps",
+      "retired-repo exception are gone. v1 was removed from every tenant on 2026-12-03 (ENG-1333)."
     ],
     "host": "us-central1-docker.pkg.dev",
     "location": "us-central1",
@@ -58,80 +55,28 @@
   },
   "target": {
     "_": [
-      "The customer's own project. Under decision 0002 (distributed) every tenant reads from",
-      "here; airworks, caddies and jolly already do, and eco, reynolds and tapps need an",
-      "ENG-285 rebuild to join them. These names are therefore the TARGET-state names, not a",
-      "snapshot of today.",
+      "The customer's own project. Every tenant reads its Depot runtime from here.",
       "",
-      "Note the ASYMMETRY, which is the least obvious thing here: on our side the image and the",
-      "chart live in TWO repositories (depot-connectors and depot-charts); in the customer's",
-      "project they ride ONE (depot-connectors). So the connector-push callback is a",
-      "two-source-to-one-target copy, and 'the chart repo' means different things on either",
-      "side of it."
+      "Note the ASYMMETRY, which is the least obvious thing here: on our side the charts and the",
+      "images live in SEVERAL repositories (depot-charts, depot-operator, depot-worker,",
+      "igniteiq-repo); in the customer's project they ride ONE (depot-connectors). So the",
+      "connector-push callback is a many-source-to-one-target copy, and 'the chart repo' means",
+      "different things on either side of it."
     ],
     "repo": "depot-connectors",
-    "connector_image_name": "servicetitan",
-    "chart_name": "depot-ingest",
     "worker_image_name": "depot-v2-worker"
   },
-  "connector": {
-    "_": [
-      "The manifest slug and the IMAGE NAME are deliberately different and both are correct.",
-      "Airbyte convention prefixes a source definition with 'source-'; the image is published",
-      "without it. Do not 'fix' either to match the other -- that is a rename in a customer's",
-      "registry, and dockerRepository is not updatable on an existing definition."
-    ],
-    "manifest_slug": "source-servicetitan",
-    "image_name": "servicetitan",
-    "definition_id": "61d46370-1de6-44fc-b6fa-cf2211fab417",
-    "metadata_path": "connectors/servicetitan-python/metadata.yaml",
-    "required": true,
-    "scope": "organization"
-  },
-  "chart": {
-    "name": "depot-ingest",
-    "chart_yaml_path": "charts/depot-ingest/Chart.yaml"
-  },
-  "known_exceptions": [
-    {
-      "tenant": "tapps",
-      "reads_repo": "airbyte-connectors",
-      "reads_image": "source-servicetitan",
-      "why": [
-        "Tapps' source definition was registered against a repository that has since been",
-        "retired, and BOTH the repo and the image name differ from every other tenant.",
-        "dockerRepository is accepted on a definition update and SILENTLY IGNORED, so the",
-        "definition can only ever pull from the repo it is already on.",
-        "",
-        "Every release must therefore be MIRRORED there with",
-        "igniteiq-depot/scripts/copy_image_cross_repo.py. connector-release-sync cannot do it",
-        "because that job copies into CUSTOMER projects, and this repo is one of ours.",
-        "",
-        "Tapps is the FORGE_TEMPLATE_JOB tenant, so a release missed here propagates to every",
-        "new customer.",
-        "",
-        "🔑 THIS ENTRY IS TEMPORARY AND HAS AN OWNER. Decision 0002 migrates tapps to its own",
-        "registry via an ENG-285 source+connection rebuild carrying cursor state. WHEN THAT",
-        "LANDS, DELETE THIS ENTRY from all three copies of this contract and delete the",
-        "'tapps exception' assertion in igniteiq-platform's depotArtifacts.contract.test.ts.",
-        "Until then the assertion is what keeps the hand-mirroring someone's job."
-      ]
-    }
-  ],
   "decision_refs": {
     "_": [
-      "This contract owns NAMES and is deliberately silent on the distribution MODEL.",
-      "Decision 0002 chooses the model; nothing in this file is changed by that choice",
-      "except the tapps exception, which 0002 removes."
+      "This contract owns NAMES and is deliberately silent on the distribution MODEL,",
+      "which decision 0002 chooses."
     ],
     "0002": "igniteiq-docs/decisions/0002-connector-distribution-model.md — distributed",
     "not_covered": [
       "P1 of 0002 — monitoring that the publish path WORKS. This checks that the names",
-      "agree, not that connector-release-sync can reach a tenant registry. That path was",
-      "silently dead in prod for days after the ENG-309 cutover, and distributed makes it",
-      "load-bearing for all six tenants rather than three. A name check would not have",
-      "caught it and does not now.",
-      "P2 of 0002 — version drift across tenants. This file owns names, not versions."
+      "agree, not that the publisher account can reach a tenant registry; the connector gate in",
+      "igniteiq-depot probes that daily. A name check would not have caught ENG-658 and does not now.",
+      "Versions — this file owns names, not versions; the Depot operator rolls them."
     ]
   }
 }
