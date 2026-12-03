@@ -13,6 +13,33 @@ resource "google_container_cluster" "depot" {
     workload_pool = "${var.project_id}.svc.id.goog"
   }
 
+  # Autopilot's defaults also turn on the CADVISOR, KUBELET and DCGM metrics packages. They are
+  # billed to the project as managed Prometheus samples, about $21 a month on a Depot cluster,
+  # ~95% of it CADVISOR's per-container counters, and nothing reads them. The free system
+  # metrics already cover container CPU, memory and restarts. The kube-state packages stay on
+  # (well under $1 a month) so the console's workload charts keep working.
+  monitoring_config {
+    enable_components = [
+      "SYSTEM_COMPONENTS",
+      "STORAGE",
+      "HPA",
+      "POD",
+      "DAEMONSET",
+      "DEPLOYMENT",
+      "STATEFULSET",
+      "JOBSET",
+    ]
+
+    # Both declared to match what Autopilot runs, so a plan changes only the packages above.
+    managed_prometheus {
+      enabled = true
+    }
+    advanced_datapath_observability_config {
+      enable_metrics = true
+      enable_relay   = false
+    }
+  }
+
   # 🔴 R4. The cluster can be rebuilt, but not while a tenant is syncing, and a destroy here
   # takes both engines with it. Protected for the same reason as the database.
   deletion_protection = true
