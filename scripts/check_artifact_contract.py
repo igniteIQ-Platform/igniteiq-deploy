@@ -61,13 +61,13 @@ def check(root: Path, c: dict) -> list[str]:
         bad.append(
             f"locals.tf connector_repo is {got!r}, contract expects {target['repo']!r}\n"
             f"    This is the repo in the CUSTOMER's project that both the image and the chart\n"
-            f"    are copied into. Our side splits them across two repos; here they share one."
+            f"    are copied into. Our side splits them across several repos; here they share one."
         )
 
     # Depot v1's connector image and chart (connector_image_name, depot_chart_name,
     # chart_oci_ref) left the module with v1 (ENG-1357): nothing here pulls them any more, so
-    # the only name the customer's Terraform still depends on is the repository. The contract
-    # keeps the v1 names until the depot side retires them (ENG-1357 step 4).
+    # the only name the customer's Terraform still depends on is the repository. Contract
+    # version 2 dropped them too.
     return bad
 
 
@@ -76,9 +76,7 @@ def self_test() -> int:
 
     fails: list[str] = []
     c = {
-        "target": {"repo": "depot-connectors", "connector_image_name": "servicetitan",
-                   "chart_name": "depot-ingest"},
-        "connector": {"manifest_slug": "source-servicetitan"},
+        "target": {"repo": "depot-connectors", "worker_image_name": "depot-v2-worker"},
     }
 
     def build(tmp: Path, repo="depot-connectors"):
