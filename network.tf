@@ -10,7 +10,7 @@ resource "google_compute_global_address" "depot_psa" {
   prefix_length = 16
   network       = "projects/${var.project_id}/global/networks/default"
 
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 resource "google_service_networking_connection" "depot_psa" {

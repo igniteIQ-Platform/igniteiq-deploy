@@ -63,7 +63,7 @@ resource "google_storage_bucket" "depot_landing" {
   force_destroy               = false
   labels                      = local.labels
 
-  depends_on = [google_project_service.enabled, google_project_service.qbd_storage]
+  depends_on = [time_sleep.apis_ready, google_project_service.qbd_storage]
 }
 
 # ── Service accounts, one per service ───────────────────────────────────────────────────
@@ -114,7 +114,7 @@ resource "google_secret_manager_secret" "qbd" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 resource "google_secret_manager_secret_version" "qbd" {
@@ -209,7 +209,7 @@ resource "google_cloud_run_v2_service" "depot_qbwc" {
   }
 
   depends_on = [
-    google_project_service.enabled,
+    time_sleep.apis_ready,
     google_secret_manager_secret_version.qbd,
     google_secret_manager_secret_iam_member.depot_qbwc_password_reader,
     google_storage_bucket_iam_member.depot_qbwc_writer,
@@ -286,7 +286,7 @@ resource "google_cloud_run_v2_service" "depot_read_api" {
   }
 
   depends_on = [
-    google_project_service.enabled,
+    time_sleep.apis_ready,
     google_secret_manager_secret_version.qbd,
     google_secret_manager_secret_iam_member.depot_read_api_token_reader,
     google_storage_bucket_iam_member.depot_read_api_reader,

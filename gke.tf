@@ -51,5 +51,5 @@ resource "google_container_cluster" "depot" {
     }
   }
 
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }

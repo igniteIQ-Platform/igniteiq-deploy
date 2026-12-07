@@ -12,7 +12,7 @@ resource "google_secret_manager_secret" "st" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 # depot-sa reads these at sync time.
@@ -39,7 +39,7 @@ resource "google_secret_manager_secret" "relay" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 resource "google_secret_manager_secret_version" "relay" {
@@ -65,7 +65,7 @@ resource "google_secret_manager_secret" "depot_v2" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 resource "google_secret_manager_secret_version" "depot_v2" {
