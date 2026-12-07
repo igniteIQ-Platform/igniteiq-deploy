@@ -228,7 +228,7 @@ variable "relay_secret_special" {
 variable "quickbooks_desktop_enabled" {
   type        = bool
   default     = false
-  description = "Stand up the QuickBooks Desktop Web Connector service, the read API that serves its records to the ingestion runtime, the landing bucket and their two secrets. Additive; false creates nothing."
+  description = "Stand up the QuickBooks Desktop Web Connector service, the read API that serves its records to the ingestion runtime, the landing bucket and their two secrets. Additive; false creates nothing. Once true, a plan that sets it back to false is refused (prevent_destroy; see quickbooks_desktop.tf)."
 }
 
 variable "quickbooks_desktop_qbwc_image_digest" {
