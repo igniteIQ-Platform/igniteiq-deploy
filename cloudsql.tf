@@ -13,7 +13,7 @@ resource "google_secret_manager_secret" "depot_sql_root" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 resource "google_secret_manager_secret_version" "depot_sql_root" {

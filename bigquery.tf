@@ -16,5 +16,5 @@ resource "google_bigquery_dataset" "datasets" {
     prevent_destroy = true
   }
 
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }

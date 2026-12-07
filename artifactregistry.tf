@@ -12,7 +12,7 @@ resource "google_artifact_registry_repository" "depot_connectors" {
   format        = "DOCKER"
   description   = "Depot runtime artifacts — connector image + ingestion Helm chart (IgniteIQ-published, tenant-local)."
 
-  depends_on = [google_project_service.enabled]
+  depends_on = [time_sleep.apis_ready]
 }
 
 # IgniteIQ's publisher SA may WRITE the image + chart into this repo. Write-only:
