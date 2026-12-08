@@ -224,6 +224,13 @@ variable "relay_secret_special" {
   description = "Whether the generated relay shared secret may contain special characters. Override only to match an imported tenant."
 }
 
+# ── Paylocity — off by default (paylocity.tf) ──────────────────────────────────────────
+variable "paylocity_enabled" {
+  type        = bool
+  default     = false
+  description = "Create the empty Paylocity credential secrets that Studio's Connect Paylocity writes into, and let depot-sa read them. Additive; false creates nothing."
+}
+
 # ── QuickBooks Desktop — off by default (quickbooks_desktop.tf) ─────────────────────────
 variable "quickbooks_desktop_enabled" {
   type        = bool

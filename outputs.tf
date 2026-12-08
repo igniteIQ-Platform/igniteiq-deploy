@@ -27,6 +27,11 @@ output "servicetitan_secret_shells" {
 # bootstrap and reported to IgniteIQ via the infra-ready callback; they are not
 # Terraform-managed outputs (they originate inside the cluster at apply time).
 
+output "paylocity_secret_shells" {
+  value       = [for s in google_secret_manager_secret.paylocity : s.secret_id]
+  description = "Empty Paylocity credential secrets, populated later in Studio. Empty unless paylocity_enabled."
+}
+
 output "quickbooks_desktop_qbwc_url" {
   value       = local.qbd == 1 ? google_cloud_run_v2_service.depot_qbwc[0].uri : null
   description = "The Web Connector service's URL: the AppURL in the .QWC file. Null unless quickbooks_desktop_enabled."
