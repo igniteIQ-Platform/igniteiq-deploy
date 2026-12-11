@@ -38,7 +38,7 @@ then nothing runs, no secret has a value and no key exists.
 
 | Resource | Name | What it is for |
 |---|---|---|
-| Storage bucket | `<project>-intake` | Where files land and stay. Prefixes under `intake/`: `inbox/` (uploads, deleted after 7 days), `drop/` (drop folders), `blobs/` (accepted files, kept), `quarantine/` (refused files, deleted after 7 days), `extracts/`. Deleted objects are not soft-deleted. Unfinished multipart uploads are cleared after a day. CORS allows `PUT` from `intake_upload_origins` only |
+| Storage bucket | `<project>-intake` | Where files land and stay. Prefixes under `intake/`: `inbox/` (uploads, deleted after 7 days), `drop/` (drop folders), `blobs/` (accepted files, kept), `quarantine/` (refused files, deleted after 7 days), `extracts/`. Deleted objects are not soft-deleted. Unfinished multipart uploads are cleared after a day. CORS allows a browser form `POST` from `intake_upload_origins` only |
 | Bucket notifications | on `intake/inbox/` and `intake/drop/` | Announce each new file on the arrival topic |
 | Pub/Sub topic | `intake-arrivals` | Arrival events. Keeps no messages of its own |
 | Pub/Sub subscription | `intake-arrivals-worker` | The worker's queue of arrivals. Never expires |

@@ -121,15 +121,16 @@ resource "google_storage_bucket" "intake" {
     }
   }
 
-  # Studio uploads straight into this bucket, from the browser, through a link the worker
-  # signs for one object and 15 minutes. CORS lets those browsers PUT, from Studio's own
-  # origins only. With no origins set there is no CORS rule, and a browser upload is refused.
+  # Studio uploads straight into this bucket, from the browser, as a form POST against a
+  # policy the worker signs for one object and 15 minutes. The policy carries the size range,
+  # so the store enforces it. CORS lets those browsers POST, from Studio's own origins only.
+  # With no origins set there is no CORS rule, and a browser upload is refused.
   dynamic "cors" {
     for_each = length(var.intake_upload_origins) > 0 ? [1] : []
     content {
       origin          = var.intake_upload_origins
-      method          = ["PUT"]
-      response_header = ["Content-Type", "x-goog-content-length-range"]
+      method          = ["POST"]
+      response_header = ["Content-Type"]
       max_age_seconds = 3600
     }
   }
