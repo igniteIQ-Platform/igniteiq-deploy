@@ -17,6 +17,7 @@ Tracked as **ENG-252** (self-serve onboarding project).
 - `depot-connectors` Artifact Registry repo (IgniteIQ pushes the pinned image in)
 - BigQuery datasets: `depot_raw`, `depot_internal`, `forge_staging`, `forge_intermediate`, `ontology`, `armory_monitor`
 - ServiceTitan credential **secret shells** (values written later, self-serve, in Studio)
+- Paylocity credential **secret shells**, only with `paylocity_enabled = true` (see below)
 - IgniteIQ's standing access to your project:
   - `forge-runner` (transform): BigQuery `dataEditor` and `jobUser` on the **project**, so it can read and change every dataset in it. Project-wide because the transform creates datasets as it runs, which a dataset-scoped grant cannot do.
   - `vault-sa` (query): read-only on the `ontology` and `armory_monitor` datasets, plus permission to run query jobs in the project.
@@ -49,6 +50,20 @@ bootstrap, which carried a few cluster-internal upstream names, was retired on 2
 full chain (module → connector-push → GKE + Cloud SQL bootstrap → infra-ready)
 passed in the ENG-258 sandbox validation (2026-07-13). The three ordering traps
 (PSA→SQL, WI-binding→cluster, auth-off→register→auth-on) are handled.
+
+## Paylocity credential secrets
+
+Studio's **Connect Paylocity** writes the customer's Paylocity credentials into four
+secrets in the project, `<slug>-paylocity-<field>` for `client-id`, `client-secret`,
+`company-ids` and `environment`. IgniteIQ can add a version to a secret but cannot
+create one, so the empty secrets must exist first. `depot-sa` is granted
+`roles/secretmanager.secretAccessor` on each, to read the values at sync time.
+
+Set `paylocity_enabled = true` in `terraform.tfvars` and apply. It is `false` by
+default, so re-applying without it changes nothing. The `paylocity_secret_shells`
+output lists the secret ids. Terraform never writes a value, and the secrets carry
+`prevent_destroy`, so turning the flag back off fails the plan rather than deleting
+the customer's credentials.
 
 ## Launch it (normally the Studio wizard drives this)
 The wizard shows a **"Deploy to Google Cloud"** button — a Cloud Shell deep link
