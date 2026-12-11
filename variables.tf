@@ -281,3 +281,14 @@ variable "quickbooks_desktop_promoted" {
   default     = []
   description = "The streams the read API serves, and so the only ones the ingestion runtime can load into BigQuery. Everything the Web Connector service lands stays in the bucket whether listed or not. Empty serves nothing."
 }
+
+# ── Intake (intake.tf) — idle until IgniteIQ turns intake on for this customer ─────────
+variable "intake_upload_origins" {
+  type        = list(string)
+  default     = []
+  description = "The Studio origins (https://host, no path) whose browsers may upload straight into the intake bucket. IgniteIQ supplies them in terraform.tfvars. Empty sets no CORS rule, so browser uploads are refused; nothing else changes."
+  validation {
+    condition     = alltrue([for o in var.intake_upload_origins : can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", o))])
+    error_message = "intake_upload_origins must be https origins with no path, such as https://studio.example.com."
+  }
+}
