@@ -180,8 +180,10 @@ class Spec:
     def __init__(self, project: str, slug: str, root: Path = REPO,
                  identities: dict[str, str | list[str]] | None = None,
                  v2_enabled: bool | None = None) -> None:
-        iam = (root / "iam.tf").read_text()
-        secrets = (root / "secrets.tf").read_text()
+        # intake.tf declares its own accounts, grants and secret shells beside these (ENG-1405).
+        intake = (root / "intake.tf").read_text()
+        iam = (root / "iam.tf").read_text() + "\n" + intake
+        secrets = (root / "secrets.tf").read_text() + "\n" + intake
         variables = (root / "variables.tf").read_text()
         locals_ = (root / "locals.tf").read_text()
 
@@ -231,25 +233,43 @@ class Spec:
 
         self.secrets: set[str] = set()
         self.secret_iam: set[tuple[str, str, str]] = set()
-        for _, body in _hcl_bodies(secrets, "google_secret_manager_secret"):
+        single: dict[str, str] = {}  # resource name -> its one secret id, for resources with no for_each
+        template: dict[str, str] = {}  # resource name -> its secret_id as written
+        for res, body in _hcl_bodies(secrets, "google_secret_manager_secret"):
             if self._off(body):
                 continue
             sid = _attr(body, "secret_id")
             if not sid:
                 continue
+            template[res] = sid
             if "each.value" in sid:
                 for f in self.st_fields:
                     self.secrets.add(self._resolve(sid).replace("${each.value}", f))
             else:
                 self.secrets.add(self._resolve(sid))
+                if not (_attr(body, "for_each") or _attr(body, "count")):
+                    single[res] = self._resolve(sid)
         for _, body in _hcl_bodies(secrets, "google_secret_manager_secret_iam_member"):
             if self._off(body):
                 continue
             role, member = _attr(body, "role"), _attr(body, "member")
             if not (role and member):
                 continue
-            # for_each over the ST secrets -> one grant per shell
-            targets = sorted(s for s in self.secrets if "-servicetitan-" in s) if "each.value" in (_attr(body, "secret_id") or "") else sorted(self.secrets)
+            # A grant on one named secret -> that secret only. for_each over the ST secrets -> one
+            # grant per shell. Anything else keeps the older reading: every secret.
+            # A grant for_each'd over literal keys of a for_each'd secret -> those secrets only.
+            ref = re.fullmatch(r"google_secret_manager_secret\.([A-Za-z0-9_]+)\.secret_id", _attr(body, "secret_id") or "")
+            keyed = re.fullmatch(r"google_secret_manager_secret\.([A-Za-z0-9_]+)\[each\.key\]\.secret_id", _attr(body, "secret_id") or "")
+            keys = re.search(r"toset\(\[([^\]]+)\]\)", _attr(body, "for_each") or "")
+            if ref and ref.group(1) in single:
+                targets = [single[ref.group(1)]]
+            elif keyed and keyed.group(1) in template and keys:
+                targets = [self._resolve(template[keyed.group(1)]).replace("${each.value}", k)
+                           for k in re.findall(r'"([^"]+)"', keys.group(1))]
+            elif "each.value" in (_attr(body, "secret_id") or ""):
+                targets = sorted(s for s in self.secrets if "-servicetitan-" in s)
+            else:
+                targets = sorted(self.secrets)
             for t in targets:
                 self.secret_iam.add((t, self._resolve(role), self._resolve(member)))
 
@@ -531,6 +551,25 @@ def self_test() -> int:
         problems.append("derived no Depot v2 grant or secret with depot_v2_enabled on (its default)")
     if _v2_names(Spec("acme-igniteiq-data", "acme", identities=fixture, v2_enabled=False)):
         problems.append("derived a Depot v2 grant or secret while depot_v2_enabled is false (ENG-1021 gate)")
+
+    # Intake (ENG-1405): its shells, the worker's project grants, and each secret grant on the
+    # one secret it names, never on every secret in the project.
+    worker = "serviceAccount:intake-worker@acme-igniteiq-data.iam.gserviceaccount.com"
+    if not {"acme-intake-api-secret", "acme-intake-drop-key"} <= spec.secrets:
+        problems.append("did not derive the two intake secret shells from intake.tf")
+    if not {("roles/dlp.user", worker), ("roles/aiplatform.user", worker), ("roles/documentai.apiUser", worker)} <= spec.project_iam:
+        problems.append("did not derive the intake worker's project grants from intake.tf")
+    worker_secret_iam = sorted((s, r) for s, r, m in spec.secret_iam if m == worker)
+    want_worker_secret_iam = sorted([
+        ("acme-intake-api-secret", "roles/secretmanager.secretAccessor"),
+        ("acme-intake-drop-key", "roles/secretmanager.secretAccessor"),
+        ("acme-intake-drop-key", "roles/secretmanager.secretVersionAdder"),
+    ])
+    if worker_secret_iam != want_worker_secret_iam:
+        problems.append(f"intake worker secret grants derived as {worker_secret_iam}, expected {want_worker_secret_iam}")
+    strays = sorted((s, r, m) for s, r, m in spec.secret_iam if "-intake-" in s and m != worker)
+    if strays:
+        problems.append(f"derived grants on the intake secrets that intake.tf does not declare: {strays}")
 
     if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):
         problems.append("unresolved terraform interpolation left in the derived spec")

@@ -25,7 +25,32 @@ Tracked as **ENG-252** (self-serve onboarding project).
   - A posture auditor: reads IAM bindings, org-policy settings and the names of secrets, service accounts and enabled APIs. Never data or secret values.
 - Write-only secret path for Studio credential vaulting (`secretVersionAdder`)
 - Depot ingestion runtime + connector registration + BigQuery destination + relay
+- Intake's storage, events and identities, idle and free until IgniteIQ turns intake on for you (see [Intake](#intake--idle-until-turned-on))
 - Two completion callbacks to IgniteIQ (connector-push pre-flight, infra-ready)
+
+## Intake — idle until turned on
+
+Intake keeps every file you send IgniteIQ (a Studio upload, or a file added to a drop folder)
+in your own project, and checks, scans and indexes it there. No file content leaves your project
+for IgniteIQ. `intake.tf` creates what intake needs, and all of it costs nothing while intake is
+off, which it is until IgniteIQ turns it on for you. Turning it on or off needs no apply. Until
+then nothing runs, no secret has a value and no key exists.
+
+| Resource | Name | What it is for |
+|---|---|---|
+| Storage bucket | `<project>-intake` | Where files land and stay. Prefixes under `intake/`: `inbox/` (uploads, deleted after 7 days), `drop/` (drop folders), `blobs/` (accepted files, kept), `quarantine/` (refused files, deleted after 7 days), `extracts/`. Deleted objects are not soft-deleted. Unfinished multipart uploads are cleared after a day. CORS allows `PUT` from `intake_upload_origins` only |
+| Bucket notifications | on `intake/inbox/` and `intake/drop/` | Announce each new file on the arrival topic |
+| Pub/Sub topic | `intake-arrivals` | Arrival events. Keeps no messages of its own |
+| Pub/Sub subscription | `intake-arrivals-worker` | The worker's queue of arrivals. Never expires |
+| APIs | Cloud Storage, Pub/Sub, Sensitive Data Protection, Vertex AI, Document AI | Enabled, unused until intake runs. Kept on destroy |
+| Service account | `intake-worker` | The worker, from the `intake` namespace of the Depot cluster (Workload Identity). Holds object admin on the intake bucket, subscriber on its subscription, `dlp.user`, `aiplatform.user` and `documentai.apiUser` on the project, and may sign upload links as itself |
+| Service account | `intake-drop` | Write-only: may create objects under `intake/drop/` and nothing else. Its key is created when intake is turned on |
+| Secret, no versions | `<slug>-intake-api-secret` | What IgniteIQ presents to the worker. IgniteIQ adds the value when intake is turned on, through the write-only secret path, and cannot read it back |
+| Secret, no versions | `<slug>-intake-drop-key` | The drop identity's key, written when intake is turned on |
+| Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
+
+Not created here: intake's database, which bills from the hour it exists and so is created only
+for a customer who chooses to turn intake on.
 
 ## Nomenclature
 This is a **customer-facing** artifact: everything you configure and every
