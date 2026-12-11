@@ -1,11 +1,8 @@
-# Terraform state lives in the CUSTOMER's project (D3). The bucket must exist
-# BEFORE `terraform init` (Cloud Shell is ephemeral — local state would be lost).
-# The wizard's bootstrap creates it, then uncomments this block. Left commented
-# so the module validates/inits with local state during development.
-#
-# terraform {
-#   backend "gcs" {
-#     bucket = "REPLACED_BY_BOOTSTRAP"   # e.g. <project>-igniteiq-tfstate
-#     prefix = "depot"
-#   }
-# }
+# The state bucket is per project, so it is passed at init:
+# terraform init -backend-config="bucket=<project_id>-igniteiq-tfstate". In Cloud Shell,
+# bootstrap_state.sh still rewrites this file with the bucket. CI uses -backend=false.
+terraform {
+  backend "gcs" {
+    prefix = "depot"
+  }
+}

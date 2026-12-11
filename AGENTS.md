@@ -58,7 +58,7 @@ All three are encoded in `depends_on` or script sequence, surfaced in the ENG-25
 
 ## Traps where the tooling lies
 
-- **`backend.tf` is deliberately commented out.** State belongs in the customer's project (D3) and the bucket must exist before `terraform init`, so `bootstrap_state.sh` **rewrites the file**. Left commented so the module validates and inits locally. Not an oversight — do not "fix" it, and do not hand-edit expecting it to survive.
+- **`backend.tf` names no bucket.** State belongs in the customer's project (D3), so the bucket is passed at init with `-backend-config="bucket=<project_id>-igniteiq-tfstate"`. In Cloud Shell, `bootstrap_state.sh` still rewrites the file with the bucket. CI, and local `validate`, init with `-backend=false`.
 - **`\s` is a GNU extension, and Cloud Shell is not your laptop.** `grep -E '^\s*project_id'` matched nothing there, so `preflight.sh` read an empty project id and reported **"no Organization"** — a confident, wrong diagnosis of the very blocker it exists to catch. Fixed in `5400c32` via `[[:space:]]`. Scripts run in the customer's shell: assume POSIX, prefer character classes.
 - ~~**There is no CI here.**~~ Fixed 2026-08-30: `checks.yml` runs `terraform fmt -check` + `validate` (with `-backend=false`, required — see below), `shellcheck -S error` over `scripts/`, the parity-check self-test, and the bare-hostname rule. `master` is protected: no direct pushes, and a merge needs a code-owner review. Whether the checks are *required* is a repo setting — confirm it there, and read the run either way (SOC 2 CM-05).
 
