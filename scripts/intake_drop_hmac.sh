@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Gives the intake drop identity its HMAC key, for S3 tools, and stores it as the first version
-# of <slug>-intake-drop-key. Runs as the customer when intake is turned on, never in the rollout
-# apply: the secret is returned only once, at creation, and goes straight to Secret Manager,
-# never to Terraform state or the terminal.
+# of <slug>-intake-drop-key. The customer runs it when intake is turned on (tutorial.md), never
+# the rollout apply: the secret is returned only once, at creation, and goes straight to the
+# customer's Secret Manager, never to Terraform state, the terminal or IgniteIQ.
 #
-# The worker is deliberately not given Cloud Storage HMAC key admin to do this itself. That role
-# is project-wide and cannot be narrowed to one account: it could mint a key for any service
-# account in the project and act as it on every bucket that account can reach.
+# IgniteIQ's worker is deliberately not given Cloud Storage HMAC key admin to do this itself.
+# That role is project-wide and cannot be narrowed to one account: it could mint a key for any
+# service account in the project and act as it on every bucket that account can reach.
 #
 # Idempotent: does nothing once the secret holds an enabled version.
 # Usage: bash scripts/intake_drop_hmac.sh <project_id> <slug>
@@ -34,19 +34,27 @@ if [[ -n "${ORPHANS}" ]]; then
   exit 1
 fi
 
-read -r ACCESS_ID KEY_SECRET < <(gcloud storage hmac create "${SA}" --project="${PROJECT}" --format='value(metadata.accessId,secret)')
-if [[ -z "${ACCESS_ID:-}" || -z "${KEY_SECRET:-}" ]]; then
-  echo "[intake-drop-hmac] HMAC key creation returned no key" >&2
-  exit 1
-fi
-
-if ! printf '{"access_id":"%s","secret":"%s"}' "${ACCESS_ID}" "${KEY_SECRET}" \
-  | gcloud secrets versions add "${SECRET}" --project="${PROJECT}" --data-file=- >/dev/null; then
-  echo "[intake-drop-hmac] could not store the key; removing it so no unrecorded key is left" >&2
+remove_key() {
+  echo "[intake-drop-hmac] $1; removing key ${ACCESS_ID} so no unrecorded key is left" >&2
   gcloud storage hmac update "${ACCESS_ID}" --deactivate --project="${PROJECT}" >/dev/null || true
   gcloud storage hmac delete "${ACCESS_ID}" --project="${PROJECT}" --quiet || true
   exit 1
+}
+
+ACCESS_ID="" KEY_SECRET=""
+read -r ACCESS_ID KEY_SECRET < <(gcloud storage hmac create "${SA}" --project="${PROJECT}" --format='value(metadata.accessId,secret)') || true
+if [[ -z "${ACCESS_ID}" ]]; then
+  echo "[intake-drop-hmac] HMAC key creation returned no key" >&2
+  exit 1
+fi
+[[ -n "${KEY_SECRET}" ]] || remove_key "HMAC key creation returned no secret"
+
+if ! printf '{"access_id":"%s","secret":"%s"}' "${ACCESS_ID}" "${KEY_SECRET}" \
+  | gcloud secrets versions add "${SECRET}" --project="${PROJECT}" --data-file=- >/dev/null; then
+  remove_key "could not store the key"
 fi
 unset KEY_SECRET
 
 echo "[intake-drop-hmac] stored HMAC key ${ACCESS_ID} for ${SA} in ${SECRET}"
+echo "[intake-drop-hmac] to give it to an S3 tool, read it with:"
+echo "  gcloud secrets versions access latest --secret=${SECRET} --project=${PROJECT}"

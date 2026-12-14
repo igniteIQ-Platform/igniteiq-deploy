@@ -285,10 +285,10 @@ variable "quickbooks_desktop_promoted" {
 # ── Intake (intake.tf) — idle until IgniteIQ turns intake on for this customer ─────────
 variable "intake_upload_origins" {
   type        = list(string)
-  default     = []
-  description = "The Studio origins (https://host, no path) whose browsers may upload straight into the intake bucket. IgniteIQ supplies them in terraform.tfvars. Empty sets no CORS rule, so browser uploads are refused; nothing else changes."
+  default     = null
+  description = "The Studio origins (https://host, no path) whose browsers may upload straight into the intake bucket. Unset means this customer's own Studio hosts, derived from slug. An empty list sets no CORS rule, so browser uploads are refused."
   validation {
-    condition     = alltrue([for o in var.intake_upload_origins : can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", o))])
+    condition     = alltrue([for o in(var.intake_upload_origins == null ? [] : var.intake_upload_origins) : can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", o))])
     error_message = "intake_upload_origins must be https origins with no path, such as https://studio.example.com."
   }
 }

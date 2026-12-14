@@ -33,20 +33,24 @@ Tracked as **ENG-252** (self-serve onboarding project).
 Intake keeps every file you send IgniteIQ (a Studio upload, or a file added to a drop folder)
 in your own project, and checks, scans and indexes it there. No file content leaves your project
 for IgniteIQ. `intake.tf` creates what intake needs, and all of it costs nothing while intake is
-off, which it is until IgniteIQ turns it on for you. Turning it on or off needs no apply. Until
-then nothing runs, no secret has a value and no key exists.
+off, which it is until IgniteIQ turns it on for you. Until then nothing runs, no secret has a
+value and no key exists. The first time it is turned on, you run an apply that adds intake's
+database and one command that makes the drop key (see the tutorial); after that, turning it off
+and on again needs neither.
 
 | Resource | Name | What it is for |
 |---|---|---|
-| Storage bucket | `<project>-intake` | Where files land and stay. Prefixes under `intake/`: `inbox/` (uploads, deleted after 7 days), `drop/` (drop folders), `blobs/` (accepted files, kept), `quarantine/` (refused files, deleted after 7 days), `extracts/`. Deleted objects are not soft-deleted. Unfinished multipart uploads are cleared after a day. CORS allows a browser form `POST` from `intake_upload_origins` only |
+| Storage bucket | `<project>-intake` | Where files land and stay. Prefixes under `intake/`: `inbox/` (uploads, deleted after 7 days), `drop/` (drop folders), `blobs/` (accepted files, kept), `quarantine/` (refused files, deleted after 7 days), `extracts/`. Deleted objects are not soft-deleted. Unfinished multipart uploads are cleared after a day. CORS allows a browser form `POST` from your own Studio hosts (`intake_upload_origins` overrides them) and exposes `ETag` and `x-goog-generation` to them |
 | Bucket notifications | on `intake/inbox/` and `intake/drop/` | Announce each new file on the arrival topic |
 | Pub/Sub topic | `intake-arrivals` | Arrival events. Keeps no messages of its own |
-| Pub/Sub subscription | `intake-arrivals-worker` | The worker's queue of arrivals. Never expires |
-| APIs | Cloud Storage, Pub/Sub, Sensitive Data Protection, Vertex AI, Document AI | Enabled, unused until intake runs. Kept on destroy |
+| Pub/Sub subscription | `intake-arrivals-worker` | The worker's queue of arrivals. Never expires. Retries with backoff; after 10 failed deliveries an arrival moves to `intake-arrivals-dead` |
+| Pub/Sub topic and subscription | `intake-arrivals-dead` | Arrivals the worker kept failing on, kept 7 days. The file itself stays in the bucket |
+| Grants | Pub/Sub service agent: `pubsub.publisher` on `intake-arrivals-dead`, `pubsub.subscriber` on `intake-arrivals-worker` | Lets Pub/Sub move a failing arrival to the dead-letter topic |
+| APIs | Cloud Storage, Pub/Sub, Sensitive Data Protection, Vertex AI, Document AI, IAM Service Account Credentials | Enabled, unused until intake runs. Kept on destroy. The last signs upload policies |
 | Service account | `intake-worker` | The worker, from the `intake` namespace of the Depot cluster (Workload Identity). Holds object admin on the intake bucket, subscriber on its subscription, `dlp.user`, `aiplatform.user` and `documentai.apiUser` on the project, and may sign upload links as itself |
 | Service account | `intake-drop` | Write-only: may create objects under `intake/drop/` and nothing else. Its key is created when intake is turned on |
 | Secret, no versions | `<slug>-intake-api-secret` | What IgniteIQ presents to the worker. IgniteIQ adds the value when intake is turned on, through the write-only secret path, and cannot read it back |
-| Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. IgniteIQ's worker can read it but cannot create HMAC keys |
+| Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. Only you read it: nothing of IgniteIQ's can read it or create HMAC keys |
 | Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
 
 Not created here: intake's database, which bills from the hour it exists and so is created only

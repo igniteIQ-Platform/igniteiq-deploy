@@ -562,11 +562,10 @@ def self_test() -> int:
     worker_secret_iam = sorted((s, r) for s, r, m in spec.secret_iam if m == worker)
     want_worker_secret_iam = sorted([
         ("acme-intake-api-secret", "roles/secretmanager.secretAccessor"),
-        ("acme-intake-drop-key", "roles/secretmanager.secretAccessor"),
     ])
     # The messages name no derived grant: CodeQL reads anything from secret_iam as a secret.
     if worker_secret_iam != want_worker_secret_iam:
-        problems.append("the intake worker's derived secret grants are not exactly accessor on its two secrets")
+        problems.append("the intake worker's derived secret grants are not exactly accessor on the intake API secret")
     if any("-intake-" in s and m != worker for s, _, m in spec.secret_iam):
         problems.append("derived a grant on an intake secret for an account other than the worker")
 

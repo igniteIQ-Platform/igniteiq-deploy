@@ -6,17 +6,18 @@
 # IgniteIQ: only ids, states and PII levels cross to the IgniteIQ platform.
 #
 # 🔴 Everything in this file costs nothing while it sits idle, and nothing in it runs.
-# Intake ships turned off. IgniteIQ turns it on per customer, with no apply: the worker is
-# installed only then, and every secret value is added only then. What this file creates:
+# Intake ships turned off. The first time IgniteIQ turns it on for a customer, the customer
+# runs an apply that adds intake's database and one command that makes the drop key; after
+# that, turning it off and on needs neither. The worker is installed only once intake is on,
+# and every secret value is added only then. What this file creates:
 #   - an empty bucket, with its lifecycle, CORS and arrival notifications;
-#   - the arrival topic, with no message retention, and the worker's subscription to it;
+#   - the arrival topic and its dead-letter topic, with no message retention, and a
+#     subscription to each;
 #   - the APIs the worker calls, enabled but unused;
 #   - two service accounts (the worker, and a create-only drop writer) and their grants;
 #   - two secret shells with no versions (a version is what Secret Manager bills).
 # The worker's own database is created later, by a separate opt-in, because it bills from
 # the hour it exists. No Helm release, no secret value and no key is created here.
-#
-# Everything here is additive: on a running tenant an apply only adds these resources.
 #
 # This is the Google Cloud form of intake's storage, events and identity. The worker reaches
 # each of them through its own interface, so the same worker runs on another cloud's
@@ -24,23 +25,29 @@
 
 locals {
   intake_bucket    = "${var.project_id}-intake"
-  intake_namespace = "intake"        # the Kubernetes namespace the intake chart installs into
-  intake_ksa       = "intake-worker" # the chart's Kubernetes ServiceAccount for the worker
+  intake_namespace = "intake"
+  intake_ksa       = "intake-worker"
 
-  # Where each kind of object lives. GCS has no folders: these prefixes come into being as
-  # the worker writes under them, and the rules below are keyed on them.
+  # GCS has no folders: these prefixes come into being as the worker writes under them.
   intake_prefix = {
-    inbox      = "intake/inbox/"      # uploads waiting to be checked; transient
-    drop       = "intake/drop/"       # files written by the drop identity, one folder per drop
-    blobs      = "intake/blobs/"      # accepted files, content-addressed, kept
-    quarantine = "intake/quarantine/" # refused files, readable by no one, deleted after 7 days
-    extracts   = "intake/extracts/"   # data extracted from accepted files
+    inbox      = "intake/inbox/"
+    drop       = "intake/drop/"
+    blobs      = "intake/blobs/"      # content-addressed, kept
+    quarantine = "intake/quarantine/" # refused files; the worker never serves them
+    extracts   = "intake/extracts/"
   }
 
   # An upload that is never processed, and a file refused for carrying a full card number,
-  # are deleted 7 days after they arrive. Accepted files and extracts are kept.
+  # are deleted 7 days after they arrive. Accepted files and extracts are kept. A file stuck
+  # in received for 7 days loses its object too; the worker's sweeper is what prevents that.
   intake_inbox_days      = 7
   intake_quarantine_days = 7
+
+  # Unset: Studio's own hosts for this customer, in prod and in dev.
+  intake_upload_origins = var.intake_upload_origins != null ? var.intake_upload_origins : [
+    "https://${var.slug}.studio.igniteiq.com",
+    "https://${var.slug}.studio-dev.igniteiq.com",
+  ]
 
   # Enabled in their own resource, with their own wait, rather than added to apis.tf's list:
   # a change to that list re-creates apis.tf's wait, which a running tenant should not see.
@@ -51,6 +58,8 @@ locals {
     "dlp.googleapis.com",        # Sensitive Data Protection: finding personal data
     "aiplatform.googleapis.com", # Vertex AI: embeddings
     "documentai.googleapis.com", # Document AI: text from scanned pages
+    # Upload policies are signed with signBlob: under Workload Identity the worker has no key.
+    "iamcredentials.googleapis.com",
   ]
 }
 
@@ -62,7 +71,7 @@ resource "google_project_service" "intake" {
   disable_dependent_services = false
 }
 
-# The same wait as apis.tf's, for the same reason: an API reports enabled before it is usable.
+# An API reports enabled before it is usable.
 resource "time_sleep" "intake_apis_ready" {
   create_duration = "90s"
 
@@ -123,14 +132,14 @@ resource "google_storage_bucket" "intake" {
 
   # Studio uploads straight into this bucket, from the browser, as a form POST against a
   # policy the worker signs for one object and 15 minutes. The policy carries the size range,
-  # so the store enforces it. CORS lets those browsers POST, from Studio's own origins only.
-  # With no origins set there is no CORS rule, and a browser upload is refused.
+  # so the store enforces it, and is what keeps others out: CORS only lets Studio's pages see
+  # the response. Studio reads the generation to name the object version it reports.
   dynamic "cors" {
-    for_each = length(var.intake_upload_origins) > 0 ? [1] : []
+    for_each = length(local.intake_upload_origins) > 0 ? [1] : []
     content {
-      origin          = var.intake_upload_origins
+      origin          = local.intake_upload_origins
       method          = ["POST"]
-      response_header = ["Content-Type"]
+      response_header = ["Content-Type", "ETag", "x-goog-generation"]
       max_age_seconds = 3600
     }
   }
@@ -139,9 +148,8 @@ resource "google_storage_bucket" "intake" {
 }
 
 # ── Arrival events ──────────────────────────────────────────────────────────────────────
-# GCS announces every new object under the inbox and drop prefixes on this topic. The topic
-# keeps no messages of its own (topic retention bills); the worker's subscription holds
-# what it has not yet read.
+# Topics keep no messages of their own (topic retention bills); subscriptions hold what is
+# unread.
 resource "google_pubsub_topic" "intake_arrivals" {
   project = var.project_id
   name    = "intake-arrivals"
@@ -157,17 +165,75 @@ resource "google_pubsub_subscription" "intake_arrivals_worker" {
   labels  = local.labels
 
   ack_deadline_seconds       = 60
-  message_retention_duration = "604800s" # 7 days, Pub/Sub's default, for unread messages only
+  message_retention_duration = "604800s"
   retain_acked_messages      = false
 
-  # Never expires. A subscription with no reader for 31 days is otherwise deleted, and intake
-  # is off for most tenants for longer than that.
+  # A subscription with no reader for 31 days is otherwise deleted, and intake is off for most
+  # tenants for longer than that.
+  expiration_policy {
+    ttl = ""
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
+  # An arrival the worker keeps failing on stops being redelivered and waits, for 7 days, on
+  # intake-arrivals-dead. The file itself stays in the bucket for the sweeper.
+  dead_letter_policy {
+    dead_letter_topic     = google_pubsub_topic.intake_arrivals_dead.id
+    max_delivery_attempts = 10
+  }
+
+  depends_on = [
+    google_pubsub_topic_iam_member.intake_arrivals_dead_pubsub_publisher,
+  ]
+}
+
+resource "google_pubsub_topic" "intake_arrivals_dead" {
+  project = var.project_id
+  name    = "intake-arrivals-dead"
+  labels  = local.labels
+
+  depends_on = [time_sleep.intake_apis_ready]
+}
+
+# A dead-letter topic with no subscription drops what it is sent.
+resource "google_pubsub_subscription" "intake_arrivals_dead" {
+  project = var.project_id
+  name    = "intake-arrivals-dead"
+  topic   = google_pubsub_topic.intake_arrivals_dead.id
+  labels  = local.labels
+
+  message_retention_duration = "604800s"
+  retain_acked_messages      = false
+
   expiration_policy {
     ttl = ""
   }
 }
 
-# GCS publishes as its own service agent in this project, which must be allowed to.
+# Pub/Sub moves a message to the dead-letter topic as its own service agent, which needs to
+# publish there and to acknowledge on the subscription it is moving the message from.
+locals {
+  intake_pubsub_agent = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+}
+
+resource "google_pubsub_topic_iam_member" "intake_arrivals_dead_pubsub_publisher" {
+  project = var.project_id
+  topic   = google_pubsub_topic.intake_arrivals_dead.name
+  role    = "roles/pubsub.publisher"
+  member  = local.intake_pubsub_agent
+}
+
+resource "google_pubsub_subscription_iam_member" "intake_arrivals_worker_pubsub_subscriber" {
+  project      = var.project_id
+  subscription = google_pubsub_subscription.intake_arrivals_worker.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.intake_pubsub_agent
+}
+
 data "google_storage_project_service_account" "this" {
   project = var.project_id
 }
@@ -206,7 +272,7 @@ resource "google_service_account_iam_member" "intake_worker_wi" {
   depends_on = [google_container_cluster.depot]
 }
 
-# Signing the upload links: iam.serviceAccounts.signBlob, on its own account only.
+# signBlob on its own account only, for upload policies.
 resource "google_service_account_iam_member" "intake_worker_signer" {
   service_account_id = google_service_account.intake_worker.name
   role               = "roles/iam.serviceAccountTokenCreator"
@@ -228,9 +294,7 @@ resource "google_pubsub_subscription_iam_member" "intake_worker_subscriber" {
   member       = "serviceAccount:${google_service_account.intake_worker.email}"
 }
 
-# The three services the worker calls on a file, in this project: finding personal data,
-# embeddings, and text from scanned pages. None of the three roles reads BigQuery, storage
-# or secrets.
+# None of the three roles reads BigQuery, storage or secrets.
 resource "google_project_iam_member" "intake_worker_dlp_user" {
   project = var.project_id
   role    = "roles/dlp.user"
@@ -252,8 +316,8 @@ resource "google_project_iam_member" "intake_worker_documentai_user" {
 # ── The drop identity: write-only, under intake/drop/ ──────────────────────────────────
 # One per tenant. Whoever holds its key can create objects under intake/drop/ and do nothing
 # else: not read, list, overwrite or delete anything, there or anywhere. A drop folder is a set
-# of default labels, not a security boundary. Its key is created when intake is turned on and
-# kept in the secret below; none exists until then, and none is ever in Terraform state.
+# of default labels, not a security boundary. Customers using their own service account get
+# the same condition on it.
 resource "google_service_account" "intake_drop" {
   project      = var.project_id
   account_id   = "intake-drop"
@@ -274,9 +338,8 @@ resource "google_storage_bucket_iam_member" "intake_drop_creator" {
 # A shell costs nothing; a version bills. Every value is added when intake is turned on,
 # never here, so none is ever in Terraform state.
 
-# The secret the IgniteIQ platform presents to the worker. The platform adds its value when
-# intake is turned on, through the write-only path in iam.tf (secretVersionAdder), and can
-# never read it back. The worker reads it to check each request.
+# What the IgniteIQ platform presents to the worker. The platform adds its value through the
+# write-only path in iam.tf (secretVersionAdder) and can never read it back.
 resource "google_secret_manager_secret" "intake_api" {
   project   = var.project_id
   secret_id = "${var.slug}-intake-api-secret"
@@ -294,10 +357,11 @@ resource "google_secret_manager_secret_iam_member" "intake_api_worker_reader" {
   member    = "serviceAccount:${google_service_account.intake_worker.email}"
 }
 
-# The drop identity's HMAC key, for S3 tools. scripts/intake_drop_hmac.sh, run as the customer
-# when intake is turned on, creates it and writes it here as the first version. The worker only
-# reads it. It holds no HMAC key admin role: that role is project-wide and cannot be narrowed to
-# one account, so it could mint a key for any service account here and act as it.
+# The drop identity's HMAC key, for S3 tools. scripts/intake_drop_hmac.sh, run by the customer
+# when intake is turned on, creates it and writes it here. Only the customer reads it: the
+# worker writes through its own account and never needs the key, so the key never passes
+# through IgniteIQ. Nothing of IgniteIQ's holds HMAC key admin: that role is project-wide and
+# cannot be narrowed to one account, so it could mint a key for any service account here.
 resource "google_secret_manager_secret" "intake_drop_key" {
   project   = var.project_id
   secret_id = "${var.slug}-intake-drop-key"
@@ -306,11 +370,4 @@ resource "google_secret_manager_secret" "intake_drop_key" {
     auto {}
   }
   depends_on = [time_sleep.apis_ready]
-}
-
-resource "google_secret_manager_secret_iam_member" "intake_drop_key_worker_reader" {
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.intake_drop_key.secret_id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.intake_worker.email}"
 }
