@@ -6,3 +6,7 @@ region              = "us-central1"
 slug                = "acme"
 igniteiq_org_id     = "org_xxxxxxxx"
 provisioning_token  = "prov_xxxxxxxxxxxxxxxx"
+
+# Intake's own database. Leave off until IgniteIQ chooses you for intake: it bills about
+# $52 a month from the hour it exists.
+# intake_store = true

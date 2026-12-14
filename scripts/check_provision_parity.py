@@ -106,6 +106,16 @@ def _v2_gated(body: str) -> bool:
     return any(g in gate for g in _V2_GATES)
 
 
+# Intake's store (intake_store.tf, ENG-1406) is gated the same way, on intake_store, which is
+# off by default and turned on only for a customer chosen for intake. The check reads the
+# default unless --intake-store says this tenant has it on.
+_STORE_GATE = re.compile(r"\b(local|var)\.intake_store\b")
+
+
+def _store_gated(body: str) -> bool:
+    return bool(_STORE_GATE.search(f"{_attr(body, 'count') or ''} {_attr(body, 'for_each') or ''}"))
+
+
 def _var_defaults(src: str) -> dict[str, str]:
     """variable "x" { ... default = "y" } -> {x: y}. Only string defaults matter here."""
     out: dict[str, str] = {}
@@ -179,9 +189,10 @@ class Spec:
 
     def __init__(self, project: str, slug: str, root: Path = REPO,
                  identities: dict[str, str | list[str]] | None = None,
-                 v2_enabled: bool | None = None) -> None:
-        # intake.tf declares its own accounts, grants and secret shells beside these (ENG-1405).
-        intake = (root / "intake.tf").read_text()
+                 v2_enabled: bool | None = None, store_enabled: bool | None = None) -> None:
+        # intake.tf declares its own accounts, grants and secret shells beside these (ENG-1405),
+        # and intake_store.tf the worker's grants on intake's store (ENG-1406).
+        intake = (root / "intake.tf").read_text() + "\n" + (root / "intake_store.tf").read_text()
         iam = (root / "iam.tf").read_text() + "\n" + intake
         secrets = (root / "secrets.tf").read_text() + "\n" + intake
         variables = (root / "variables.tf").read_text()
@@ -191,6 +202,7 @@ class Spec:
         # The module's default unless a caller says otherwise; the self-test forces it off to
         # prove the ENG-1021 gate still drops every v2 resource.
         self.v2_enabled = _bool_var_default(variables, "depot_v2_enabled") if v2_enabled is None else v2_enabled
+        self.store_enabled = _bool_var_default(variables, "intake_store") if store_enabled is None else store_enabled
         self.vars = _var_defaults(variables)
         self.var_lists = _var_list_defaults(variables)
         # Overlay the identities. A missing one is an error, never an empty expansion: a
@@ -274,8 +286,9 @@ class Spec:
                 self.secret_iam.add((t, self._resolve(role), self._resolve(member)))
 
     def _off(self, body: str) -> bool:
-        """A Depot v2 resource while depot_v2_enabled is false: not provisioned, so not expected."""
-        return _v2_gated(body) and not self.v2_enabled
+        """A Depot v2 resource while depot_v2_enabled is false, or a store resource while
+        intake_store is false: not provisioned, so not expected."""
+        return (_v2_gated(body) and not self.v2_enabled) or (_store_gated(body) and not self.store_enabled)
 
     def _expand(self, body: str, raw: str) -> list[str]:
         """One member, or N of them when the resource is for_each'd over a variable set.
@@ -569,6 +582,19 @@ def self_test() -> int:
     if any("-intake-" in s and m != worker for s, _, m in spec.secret_iam):
         problems.append("derived a grant on an intake secret for an account other than the worker")
 
+    # Intake's store (ENG-1406): off by default, so no tenant is expected to hold its grants;
+    # on, exactly the worker's two Cloud SQL grants, and nothing else changes.
+    store_grants = {("roles/cloudsql.instanceUser", worker), ("roles/cloudsql.client", worker)}
+    if spec.store_enabled:
+        problems.append("intake_store defaults to true; it bills from creation and must default off (T4)")
+    if any(r.startswith("roles/cloudsql.") for r, _ in spec.project_iam):
+        problems.append("derived a Cloud SQL grant while intake_store is off")
+    on = Spec("acme-igniteiq-data", "acme", identities=fixture, store_enabled=True)
+    if on.project_iam - spec.project_iam != store_grants:
+        problems.append("with intake_store on, the derived project grants did not gain exactly the worker's two store grants")
+    if spec.project_iam - on.project_iam or on.secrets != spec.secrets or on.secret_iam != spec.secret_iam:
+        problems.append("turning intake_store on changed a derived grant or secret other than the store's")
+
     if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):
         problems.append("unresolved terraform interpolation left in the derived spec")
 
@@ -627,6 +653,8 @@ def main() -> int:
     # identity the module granted. Pass --impersonate to override.
     ap.add_argument("--impersonate")
     ap.add_argument("--tfvars", type=Path, help="the project's terraform.tfvars: the source of IgniteIQ's account names")
+    ap.add_argument("--intake-store", action="store_true",
+                    help="this tenant applied with intake_store on: expect the intake worker's grants on its store")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
 
@@ -636,7 +664,7 @@ def main() -> int:
         ap.error("--project, --slug and --tfvars are required (or use --self-test)")
 
     ids = read_tfvars(a.tfvars)
-    spec = Spec(a.project, a.slug, identities=ids)
+    spec = Spec(a.project, a.slug, identities=ids, store_enabled=a.intake_store or None)
     a.impersonate = a.impersonate or ids.get("igniteiq_auditor_sa")
     print(f"Comparing {a.project} (slug={a.slug}) against the terraform declaration in {REPO.name}/\n")
     all_failures = compare(spec, a.impersonate or None)

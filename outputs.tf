@@ -51,3 +51,24 @@ output "intake_drop_service_account" {
   value       = google_service_account.intake_drop.email
   description = "The write-only drop identity: it can add files under intake/drop/ and nothing else. It has no key until intake is turned on."
 }
+
+# Null until intake_store is on.
+output "intake_store_connection_name" {
+  value       = one(google_sql_database_instance.intake_store[*].connection_name)
+  description = "Intake's store, as project:region:instance. Null until intake_store is on."
+}
+
+output "intake_store_private_ip" {
+  value       = one(google_sql_database_instance.intake_store[*].private_ip_address)
+  description = "The store's private IP address, reachable only from this project's network, over TLS. Null until intake_store is on."
+}
+
+output "intake_store_database" {
+  value       = one(google_sql_database.intake_store[*].name)
+  description = "The worker's database on the store. Null until intake_store is on."
+}
+
+output "intake_store_user" {
+  value       = one(google_sql_user.intake_worker[*].name)
+  description = "The worker's database user. It signs in with IAM database authentication and has no password. Null until intake_store is on."
+}

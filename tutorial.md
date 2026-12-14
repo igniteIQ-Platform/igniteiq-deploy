@@ -76,7 +76,17 @@ coming up). When it finishes, return to the IgniteIQ Studio tab — it will dete
 completion automatically and walk you through connecting ServiceTitan.
 
 ## Later — when IgniteIQ turns on intake for you
-Intake ships turned off and costs nothing until then. When it is turned on, Studio's
+Intake ships turned off and costs nothing until then. When IgniteIQ chooses you for it,
+first add intake's database: add this line to `terraform.tfvars` and run the apply again.
+```bash
+echo 'intake_store = true' >> terraform.tfvars && terraform apply
+```
+It creates one Cloud SQL Postgres instance, which bills about $52 a month from the hour it
+exists; running this apply is your consent to that cost. Turning intake off later keeps the
+database and its data, and setting `intake_store` back to `false` will not delete it: the
+apply stops with an error instead.
+
+Once intake is on, Studio's
 drop settings ask you to make the key that S3 tools use to add files to your drop
 folders. From this folder in Cloud Shell, run (Studio shows it with your values filled in):
 ```bash
