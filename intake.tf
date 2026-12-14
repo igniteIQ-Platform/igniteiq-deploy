@@ -294,7 +294,10 @@ resource "google_secret_manager_secret_iam_member" "intake_api_worker_reader" {
   member    = "serviceAccount:${google_service_account.intake_worker.email}"
 }
 
-# The drop identity's key, written here as the first version when intake is turned on.
+# The drop identity's HMAC key, for S3 tools. scripts/intake_drop_hmac.sh, run as the customer
+# when intake is turned on, creates it and writes it here as the first version. The worker only
+# reads it. It holds no HMAC key admin role: that role is project-wide and cannot be narrowed to
+# one account, so it could mint a key for any service account here and act as it.
 resource "google_secret_manager_secret" "intake_drop_key" {
   project   = var.project_id
   secret_id = "${var.slug}-intake-drop-key"
@@ -309,12 +312,5 @@ resource "google_secret_manager_secret_iam_member" "intake_drop_key_worker_reade
   project   = var.project_id
   secret_id = google_secret_manager_secret.intake_drop_key.secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.intake_worker.email}"
-}
-
-resource "google_secret_manager_secret_iam_member" "intake_drop_key_worker_writer" {
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.intake_drop_key.secret_id
-  role      = "roles/secretmanager.secretVersionAdder"
   member    = "serviceAccount:${google_service_account.intake_worker.email}"
 }

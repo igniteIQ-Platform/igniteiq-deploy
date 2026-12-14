@@ -46,7 +46,7 @@ then nothing runs, no secret has a value and no key exists.
 | Service account | `intake-worker` | The worker, from the `intake` namespace of the Depot cluster (Workload Identity). Holds object admin on the intake bucket, subscriber on its subscription, `dlp.user`, `aiplatform.user` and `documentai.apiUser` on the project, and may sign upload links as itself |
 | Service account | `intake-drop` | Write-only: may create objects under `intake/drop/` and nothing else. Its key is created when intake is turned on |
 | Secret, no versions | `<slug>-intake-api-secret` | What IgniteIQ presents to the worker. IgniteIQ adds the value when intake is turned on, through the write-only secret path, and cannot read it back |
-| Secret, no versions | `<slug>-intake-drop-key` | The drop identity's key, written when intake is turned on |
+| Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. IgniteIQ's worker can read it but cannot create HMAC keys |
 | Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
 
 Not created here: intake's database, which bills from the hour it exists and so is created only

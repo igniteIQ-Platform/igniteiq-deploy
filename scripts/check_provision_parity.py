@@ -563,13 +563,12 @@ def self_test() -> int:
     want_worker_secret_iam = sorted([
         ("acme-intake-api-secret", "roles/secretmanager.secretAccessor"),
         ("acme-intake-drop-key", "roles/secretmanager.secretAccessor"),
-        ("acme-intake-drop-key", "roles/secretmanager.secretVersionAdder"),
     ])
+    # The messages name no derived grant: CodeQL reads anything from secret_iam as a secret.
     if worker_secret_iam != want_worker_secret_iam:
-        problems.append(f"intake worker secret grants derived as {worker_secret_iam}, expected {want_worker_secret_iam}")
-    strays = sorted((s, r, m) for s, r, m in spec.secret_iam if "-intake-" in s and m != worker)
-    if strays:
-        problems.append(f"derived grants on the intake secrets that intake.tf does not declare: {strays}")
+        problems.append("the intake worker's derived secret grants are not exactly accessor on its two secrets")
+    if any("-intake-" in s and m != worker for s, _, m in spec.secret_iam):
+        problems.append("derived a grant on an intake secret for an account other than the worker")
 
     if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):
         problems.append("unresolved terraform interpolation left in the derived spec")
