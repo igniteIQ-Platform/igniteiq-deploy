@@ -24,8 +24,43 @@ PROVISIONING_TOKEN="$(provisioning_token)"
 
 VALUES="$(mktemp)"
 IMAGES="$(mktemp)"
+PF_LOG="$(mktemp)"
+RESP="$(mktemp)"
 PF_PID=""
-trap 'rm -f "${VALUES}" "${IMAGES}"; if [[ -n "${PF_PID}" ]]; then kill "${PF_PID}" 2>/dev/null || true; fi' EXIT
+trap 'rm -f "${VALUES}" "${IMAGES}" "${PF_LOG}" "${RESP}"; if [[ -n "${PF_PID}" ]]; then kill "${PF_PID}" 2>/dev/null || true; fi' EXIT
+
+# A release left pending by an interrupted run blocks every later upgrade with "another operation
+# is in progress". Past STUCK_AFTER_S it cannot still be running: every Helm operation on these
+# releases has a 15 minute timeout, this script's and the operator's (which also never upgrades
+# over an open operation). So drop that pending revision and let this run upgrade from the last
+# deployed one. Never a rollback: the engine's migrations only move forward. Sets STUCK_VERSION to
+# the dropped revision's chart version, which may already have migrated the engine.
+STUCK_AFTER_S=1800
+STUCK_VERSION=""
+unstick() { # unstick <release> <namespace>
+  local found revision
+  STUCK_VERSION=""
+  found="$(helm history "$1" -n "$2" --max 1 -o json 2>/dev/null | python3 -c '
+import datetime, json, re, sys
+h = json.load(sys.stdin)
+if not h or not h[-1]["status"].startswith("pending-"):
+    sys.exit(0)
+# Seconds are enough for a 30 minute threshold, and every python3 parses them.
+updated = datetime.datetime.fromisoformat(re.sub(r"[.][0-9]+", "", h[-1]["updated"]).replace("Z", "+00:00"))
+age = (datetime.datetime.now(datetime.timezone.utc) - updated).total_seconds()
+print(h[-1]["revision"], h[-1]["chart"].rsplit("-", 1)[1]) if age > float(sys.argv[1]) else print("running")
+' "${STUCK_AFTER_S}" 2>/dev/null || true)"
+  case "${found}" in
+    "") ;;
+    running) die "$1 has a Helm operation in progress; run again once it ends" ;;
+    *)
+      revision="${found%% *}"
+      STUCK_VERSION="${found#* }"
+      log "$1 revision ${revision} (chart ${STUCK_VERSION}) was left pending by an interrupted run; dropping it"
+      kubectl delete secret -n "$2" "sh.helm.release.v1.$1.v${revision}" >/dev/null
+      ;;
+  esac
+}
 
 gcloud container clusters get-credentials "${CLUSTER_NAME:-depot-cluster}" \
   --project="${PROJECT_ID}" --region="${REGION}" >/dev/null
@@ -90,12 +125,18 @@ fi
 # values below still apply, and the version never goes back. The operator refuses downgrades
 # for the same reason a re-apply must not make one: the engine's migrations only move forward.
 # A depot_v2_chart_version newer than the running one still upgrades, as before (ENG-1169).
+# A stuck revision hides the release from helm list, so clear it before reading the running version.
+unstick depot-v2 "${NAMESPACE}"
 VERSION="${CHART_VERSION}"
+if [[ -n "${STUCK_VERSION}" ]] && python3 -c 'import sys; v=[tuple(map(int,s.split("."))) for s in sys.argv[1:]]; sys.exit(0 if v[0]<v[1] else 1)' "${VERSION}" "${STUCK_VERSION}"; then
+  log "the interrupted upgrade was to chart ${STUCK_VERSION}, newer than ${VERSION}; finishing it at ${STUCK_VERSION}"
+  VERSION="${STUCK_VERSION}"
+fi
 if [[ -n "${OPERATOR_CHART_VERSION:-}" ]]; then
   RUNNING="$(helm list -n "${NAMESPACE}" --filter '^depot-v2$' -o json \
     | python3 -c 'import sys,json; r=json.load(sys.stdin); print(r[0]["chart"].rsplit("-",1)[1] if r else "")')"
-  if [[ -n "${RUNNING}" ]] && python3 -c 'import sys; v=[tuple(map(int,s.split("."))) for s in sys.argv[1:]]; sys.exit(0 if v[0]<v[1] else 1)' "${CHART_VERSION}" "${RUNNING}"; then
-    log "chart ${RUNNING} is running, newer than depot_v2_chart_version ${CHART_VERSION}; keeping ${RUNNING}"
+  if [[ -n "${RUNNING}" ]] && python3 -c 'import sys; v=[tuple(map(int,s.split("."))) for s in sys.argv[1:]]; sys.exit(0 if v[0]<v[1] else 1)' "${VERSION}" "${RUNNING}"; then
+    log "chart ${RUNNING} is running, newer than ${VERSION}; keeping ${RUNNING}"
     VERSION="${RUNNING}"
   fi
 fi
@@ -124,6 +165,7 @@ kubectl rollout status deployment/depot-v2-server -n "${NAMESPACE}" --timeout=10
 # for this tenant, and the operator does nothing on a 404.
 if [[ -n "${OPERATOR_CHART_VERSION:-}" ]]; then
   [[ -n "${OPERATOR_IMAGE_DIGEST:-}" ]] || die "OPERATOR_IMAGE_DIGEST is required with OPERATOR_CHART_VERSION; the operator image is pinned by digest"
+  unstick depot-operator "${OPERATOR_NAMESPACE}"
   log "installing operator chart ${OPERATOR_CHART_VERSION}"
   helm upgrade --install depot-operator "${OPERATOR_CHART_OCI_REF}" --version "${OPERATOR_CHART_VERSION}" \
     -n "${OPERATOR_NAMESPACE}" --create-namespace --wait --timeout 5m \
@@ -139,19 +181,32 @@ fi
 
 # Create the BigQuery sink. The engine is only reachable inside the VPC, so this
 # goes through a port-forward. Creating the sink also confirms the engine can use
-# depot-sa, since it runs a test query.
-API=http://localhost:18080
-forward() { # restart the port-forward if the server pod restarted
-  if [[ -z "${PF_PID}" ]] || ! kill -0 "${PF_PID}" 2>/dev/null; then
-    kubectl port-forward -n "${NAMESPACE}" svc/depot-v2-server 18080:8080 >/dev/null 2>&1 &
-    PF_PID=$!
-    sleep 2
+# depot-sa, since it runs a test query. The local port is whatever kubectl picks, so two
+# runs on one machine never share one and reach each other's engine.
+API=""
+forward() { # (re)start the port-forward if it is not up, or the server pod restarted
+  if [[ -n "${API}" && -n "${PF_PID}" ]] && kill -0 "${PF_PID}" 2>/dev/null; then
+    return
   fi
+  if [[ -n "${PF_PID}" ]]; then kill "${PF_PID}" 2>/dev/null || true; fi
+  : >"${PF_LOG}"
+  kubectl port-forward -n "${NAMESPACE}" --address 127.0.0.1 svc/depot-v2-server :8080 >"${PF_LOG}" 2>&1 &
+  PF_PID=$!
+  API=""
+  local port=""
+  for _ in $(seq 1 20); do
+    port="$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) .*/\1/p' "${PF_LOG}")"
+    [[ -n "${port}" ]] && break
+    kill -0 "${PF_PID}" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ -n "${port}" ]]; then API="http://127.0.0.1:${port}"; fi
 }
 
 TOKEN=""
 for _ in $(seq 1 30); do # the server restarts until the identity provider is ready
   forward
+  if [[ -z "${API}" ]]; then sleep 10; continue; fi
   TOKEN="$(printf '{"clientId":"depot-relay","clientSecret":"%s"}' "${CLIENT_SECRET}" \
     | curl -s --max-time 10 "${API}/auth.v1.AuthService/GetToken" -H 'Content-Type: application/json' -d @- \
     | python3 -c 'import sys,json;print(json.load(sys.stdin).get("accessToken",""))' 2>/dev/null || true)"
@@ -159,7 +214,7 @@ for _ in $(seq 1 30); do # the server restarts until the identity provider is re
   sleep 10
 done
 unset CLIENT_SECRET
-[[ -n "${TOKEN}" ]] || die "no token as depot-relay after 5 minutes; check the server and identity provider logs"
+[[ -n "${TOKEN}" ]] || die "no token as depot-relay after 30 tries; check the server and identity provider logs. Last port-forward output: $(cat "${PF_LOG}")"
 
 api() { # api <method> <json body>
   printf 'Authorization: Bearer %s\n' "${TOKEN}" \
@@ -236,9 +291,6 @@ fi
 RELAY_URL="$(gcloud run services describe depot-relay --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
 [[ -n "${RELAY_URL}" ]] || die "the relay has no URL"
 log "relay ${RELAY_URL}"
-
-RESP="$(mktemp)"
-trap 'rm -f "${VALUES}" "${IMAGES}" "${RESP}"; if [[ -n "${PF_PID}" ]]; then kill "${PF_PID}" 2>/dev/null || true; fi' EXIT
 
 # Check the relay reaches the engine before registering it. A 200 alone proves nothing: a
 # relay without v2 routing answers a v2 path with 200 and HTML (ENG-1119), so the check is
