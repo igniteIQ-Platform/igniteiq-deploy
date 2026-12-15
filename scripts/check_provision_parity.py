@@ -191,7 +191,8 @@ class Spec:
                  identities: dict[str, str | list[str]] | None = None,
                  v2_enabled: bool | None = None, store_enabled: bool | None = None) -> None:
         # intake.tf declares its own accounts, grants and secret shells beside these (ENG-1405),
-        # and intake_store.tf the worker's grants on intake's store (ENG-1406).
+        # and intake_store.tf the migrations' account and both identities' grants on intake's
+        # store (ENG-1406).
         intake = (root / "intake.tf").read_text() + "\n" + (root / "intake_store.tf").read_text()
         iam = (root / "iam.tf").read_text() + "\n" + intake
         secrets = (root / "secrets.tf").read_text() + "\n" + intake
@@ -317,6 +318,7 @@ class Spec:
             v = v.replace(f"${{var.{name}}}", val)
         for name, email in self.sa_emails.items():
             v = v.replace(f"${{google_service_account.{name}.email}}", email)
+            v = v.replace(f"${{google_service_account.{name}[0].email}}", email)
         return v
 
 
@@ -583,15 +585,17 @@ def self_test() -> int:
         problems.append("derived a grant on an intake secret for an account other than the worker")
 
     # Intake's store (ENG-1406): off by default, so no tenant is expected to hold its grants;
-    # on, exactly the worker's two Cloud SQL grants, and nothing else changes.
-    store_grants = {("roles/cloudsql.instanceUser", worker), ("roles/cloudsql.client", worker)}
+    # on, exactly two Cloud SQL grants each for the worker and the migrations, nothing else.
+    migrate = "serviceAccount:intake-migrate@acme-igniteiq-data.iam.gserviceaccount.com"
+    store_grants = {(r, m) for r in ("roles/cloudsql.instanceUser", "roles/cloudsql.client")
+                    for m in (worker, migrate)}
     if spec.store_enabled:
         problems.append("intake_store defaults to true; it bills from creation and must default off (T4)")
     if any(r.startswith("roles/cloudsql.") for r, _ in spec.project_iam):
         problems.append("derived a Cloud SQL grant while intake_store is off")
     on = Spec("acme-igniteiq-data", "acme", identities=fixture, store_enabled=True)
     if on.project_iam - spec.project_iam != store_grants:
-        problems.append("with intake_store on, the derived project grants did not gain exactly the worker's two store grants")
+        problems.append("with intake_store on, the derived project grants did not gain exactly the worker's and the migrations' store grants")
     if spec.project_iam - on.project_iam or on.secrets != spec.secrets or on.secret_iam != spec.secret_iam:
         problems.append("turning intake_store on changed a derived grant or secret other than the store's")
 
@@ -654,7 +658,7 @@ def main() -> int:
     ap.add_argument("--impersonate")
     ap.add_argument("--tfvars", type=Path, help="the project's terraform.tfvars: the source of IgniteIQ's account names")
     ap.add_argument("--intake-store", action="store_true",
-                    help="this tenant applied with intake_store on: expect the intake worker's grants on its store")
+                    help="this tenant applied with intake_store on: expect the worker's and the migrations' grants on its store")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
 

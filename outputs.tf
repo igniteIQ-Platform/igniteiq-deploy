@@ -70,5 +70,15 @@ output "intake_store_database" {
 
 output "intake_store_user" {
   value       = one(google_sql_user.intake_worker[*].name)
-  description = "The worker's database user. It signs in with IAM database authentication and has no password. Null until intake_store is on."
+  description = "The worker's database user: an ordinary user that owns nothing, so row-level security applies to it. It signs in with IAM database authentication and has no password. Null until intake_store is on."
+}
+
+output "intake_migrate_service_account" {
+  value       = one(google_service_account.intake_migrate[*].email)
+  description = "The identity intake's migrations Job runs as: it owns the schema on the store. Null until intake_store is on."
+}
+
+output "intake_store_migrate_user" {
+  value       = one(google_sql_user.intake_migrate[*].name)
+  description = "The migrations' database user, in cloudsqlsuperuser. It signs in with IAM database authentication and has no password. Null until intake_store is on."
 }

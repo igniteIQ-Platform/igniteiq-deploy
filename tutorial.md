@@ -82,7 +82,8 @@ first add intake's database: add this line to `terraform.tfvars` and run the app
 echo 'intake_store = true' >> terraform.tfvars && terraform apply
 ```
 It creates one Cloud SQL Postgres instance, which bills about $52 a month from the hour it
-exists; running this apply is your consent to that cost. Turning intake off later keeps the
+exists, and the `intake-migrate` service account that sets up its tables; running this apply
+is your consent to that cost. Turning intake off later keeps the
 database and its data, and setting `intake_store` back to `false` will not delete it: the
 apply stops with an error instead.
 

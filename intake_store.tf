@@ -10,13 +10,19 @@
 # apply is their consent to the cost. Everything else intake needs is in intake.tf and is free
 # while idle.
 #
-# Terraform creates the instance, one database and the worker's database user, and nothing
-# inside the database. The pgvector extension, tables, roles and row-level security are
-# versioned migrations that intake's chart runs before each new worker serves.
+# Terraform creates the instance, one database and two database users, and nothing inside
+# the database. The pgvector extension, tables, roles and row-level security are versioned
+# migrations that intake's chart runs, as their own identity, before each new worker serves.
 #
-# The worker signs in with Cloud SQL IAM database authentication, as its own service account:
-# it presents a short-lived token from Workload Identity as its password, over TLS. No database
-# password exists for it, so none is in state, in a secret or in the cluster.
+# Two identities, so that row-level security binds the worker:
+#   intake-migrate  the chart's migrations Job. In cloudsqlsuperuser: it creates the extension
+#                   and owns every table.
+#   intake-worker   an ordinary database user. It owns nothing; the migrations grant it the
+#                   table privileges it needs, and row-level security applies to it.
+#
+# Both sign in with Cloud SQL IAM database authentication, each as its own service account: a
+# short-lived token from Workload Identity is the password, over TLS. No database password
+# exists, so none is in state, in a secret or in the cluster.
 #
 # On another cloud the module makes that cloud's managed Postgres with pgvector instead.
 
@@ -24,6 +30,7 @@ locals {
   intake_store          = var.intake_store ? 1 : 0
   intake_store_instance = "intake-sql"
   intake_store_database = "intake"
+  intake_migrate_ksa    = "intake-migrate"
   # Postgres names an IAM service-account user by its email without ".gserviceaccount.com".
   intake_store_user = trimsuffix(google_service_account.intake_worker.email, ".gserviceaccount.com")
 }
@@ -104,6 +111,37 @@ resource "google_sql_database" "intake_store" {
   }
 }
 
+# ── The migrations' identity — exists only with the store ───────────────────────────────
+resource "google_service_account" "intake_migrate" {
+  count        = local.intake_store
+  project      = var.project_id
+  account_id   = "intake-migrate"
+  display_name = "Intake migrations — owns the schema on intake's store"
+}
+
+# The Kubernetes service account intake's chart runs its migrations Job as. Same ordering trap
+# as iam.tf: the identity pool exists only once the cluster does.
+resource "google_service_account_iam_member" "intake_migrate_wi" {
+  count              = local.intake_store
+  service_account_id = google_service_account.intake_migrate[0].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[${local.intake_namespace}/${local.intake_migrate_ksa}]"
+
+  depends_on = [google_container_cluster.depot]
+}
+
+resource "google_sql_user" "intake_migrate" {
+  count    = local.intake_store
+  project  = var.project_id
+  instance = google_sql_database_instance.intake_store[0].name
+  # Postgres names an IAM service-account user by its email without ".gserviceaccount.com".
+  name = trimsuffix(google_service_account.intake_migrate[0].email, ".gserviceaccount.com")
+  type = "CLOUD_IAM_SERVICE_ACCOUNT"
+
+  # Postgres refuses to drop a role that owns objects, and this one owns the schema.
+  deletion_policy = "ABANDON"
+}
+
 resource "google_sql_user" "intake_worker" {
   count    = local.intake_store
   project  = var.project_id
@@ -111,18 +149,19 @@ resource "google_sql_user" "intake_worker" {
   name     = local.intake_store_user
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
 
-  # Postgres refuses to drop a role that owns objects, and the worker's owns the schema.
+  # Postgres also refuses to drop a role that holds privileges, and the migrations grant this
+  # one privileges on their tables.
   deletion_policy = "ABANDON"
 }
 
-# The worker's database user joins cloudsqlsuperuser, the Cloud SQL role that may create
-# extensions: intake's chart runs its migrations, including CREATE EXTENSION vector, as the
-# worker's identity. Through gcloud because the Google provider this module allows (< 7.0)
-# cannot set a user's database roles. Runs as whoever runs the apply, once per user.
-resource "null_resource" "intake_store_user_roles" {
+# The migrations' database user joins cloudsqlsuperuser, the Cloud SQL role that may create
+# extensions, for CREATE EXTENSION vector. The worker's user does not. Through gcloud because
+# the Google provider this module allows (< 7.0) cannot set a user's database roles. Runs as
+# whoever runs the apply, once per user.
+resource "null_resource" "intake_store_migrate_roles" {
   count = local.intake_store
   triggers = {
-    user = google_sql_user.intake_worker[0].id
+    user = google_sql_user.intake_migrate[0].id
   }
 
   provisioner "local-exec" {
@@ -140,14 +179,14 @@ resource "null_resource" "intake_store_user_roles" {
     environment = {
       PROJECT_ID = var.project_id
       INSTANCE   = google_sql_database_instance.intake_store[0].name
-      DB_USER    = google_sql_user.intake_worker[0].name
+      DB_USER    = google_sql_user.intake_migrate[0].name
     }
   }
 }
 
 # Sign in to the store (IAM database authentication) and connect to it, on this instance
-# only. instanceUser is what lets the token be a password; client also lets the worker use
-# Google's connectors, and read the instance's server certificate to verify it.
+# only, for both identities. instanceUser is what lets the token be a password; client also
+# lets them use Google's connectors, and read the instance's server certificate to verify it.
 resource "google_project_iam_member" "intake_worker_store_user" {
   count   = local.intake_store
   project = var.project_id
@@ -164,6 +203,28 @@ resource "google_project_iam_member" "intake_worker_store_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = "serviceAccount:${google_service_account.intake_worker.email}"
+  condition {
+    title      = "intake store only"
+    expression = "resource.name == \"projects/${var.project_id}/instances/intake-sql\""
+  }
+}
+
+resource "google_project_iam_member" "intake_migrate_store_user" {
+  count   = local.intake_store
+  project = var.project_id
+  role    = "roles/cloudsql.instanceUser"
+  member  = "serviceAccount:${google_service_account.intake_migrate[0].email}"
+  condition {
+    title      = "intake store only"
+    expression = "resource.name == \"projects/${var.project_id}/instances/intake-sql\""
+  }
+}
+
+resource "google_project_iam_member" "intake_migrate_store_client" {
+  count   = local.intake_store
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${google_service_account.intake_migrate[0].email}"
   condition {
     title      = "intake store only"
     expression = "resource.name == \"projects/${var.project_id}/instances/intake-sql\""
