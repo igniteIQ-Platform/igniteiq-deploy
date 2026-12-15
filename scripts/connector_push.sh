@@ -39,9 +39,11 @@ body="${body}}"
 # curl prints 000 itself when it gets no response, so no fallback is echoed.
 attempts=5
 for attempt in $(seq 1 "${attempts}"); do
-  code="$(curl -s -o "${RESP}" -w "%{http_code}" --max-time 120 \
+  # The token's header comes from a pipe, so it never shows in curl's arguments.
+  code="$(printf 'Authorization: Bearer %s\n' "${PROVISIONING_TOKEN}" \
+    | curl -s -o "${RESP}" -w "%{http_code}" --max-time 120 \
     -X POST "${CALLBACK_BASE_URL}/api/onboarding/connector-push" \
-    -H "Authorization: Bearer ${PROVISIONING_TOKEN}" \
+    -H @- \
     -H "Content-Type: application/json" \
     -d "${body}" || true)"
   if [[ "${code}" == "200" ]]; then
