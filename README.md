@@ -50,6 +50,25 @@ full chain (module → connector-push → GKE + Cloud SQL bootstrap → infra-re
 passed in the ENG-258 sandbox validation (2026-07-13). The three ordering traps
 (PSA→SQL, WI-binding→cluster, auth-off→register→auth-on) are handled.
 
+## Sage Intacct credential secrets
+
+Studio's **Connect Sage Intacct** writes the credentials into five secrets in your
+project, `<slug>-intacct-<field>` for `client-id`, `client-secret`, `company-id`,
+`ws-user-id` and `entity-id`: the REST API's client-credentials set, with no
+password of any kind. IgniteIQ can add a version to a secret but cannot create
+one, so the empty secrets must exist first. This module does not create them yet;
+run the standalone script in your own Cloud Shell, as an account that can create
+secrets and set their IAM policy:
+
+```bash
+bash scripts/create_intacct_secret_shells.sh <project-id> <slug> depot-sa@<project-id>.iam.gserviceaccount.com
+```
+
+It creates only the secrets that are missing, empty, and grants `depot-sa`
+`roles/secretmanager.secretAccessor` on each, to read the values at sync time. It
+never deletes or overwrites a secret, never adds or reads a version, and grants
+nothing to anyone else, so it is safe to re-run.
+
 ## Launch it (normally the Studio wizard drives this)
 The wizard shows a **"Deploy to Google Cloud"** button — a Cloud Shell deep link
 that clones this repo in the customer's account and opens the tutorial:
