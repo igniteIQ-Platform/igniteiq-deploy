@@ -32,12 +32,13 @@ trap 'rm -f "${VALUES}" "${IMAGES}" "${PF_LOG}" "${RESP}"; if [[ -n "${PF_PID}" 
 # A release left pending by an interrupted run blocks every later upgrade with "another operation
 # is in progress". Past STUCK_AFTER_S it cannot still be running: every Helm operation on these
 # releases has a 15 minute timeout, this script's and the operator's (which also never upgrades
-# over an open operation). So drop that pending revision and let this run upgrade from the last
-# deployed one. Never a rollback: the engine's migrations only move forward. A younger one is
-# waited on, polling every 30 s, since a retry often lands minutes after the run it replaces.
-# Sets STUCK_VERSION to the dropped revision's chart version, which may already have migrated
-# the engine.
-STUCK_AFTER_S=1200
+# over an open operation). Helm applies that timeout to each phase, the upgrade and each hook, so
+# 30 minutes covers two full phases. So drop that pending revision and let this run upgrade from
+# the last deployed one. Never a rollback: the engine's migrations only move forward. A younger
+# one is waited on, polling every 30 s, since a retry often lands minutes after the run it
+# replaces. Sets STUCK_VERSION to the dropped revision's chart version, which may already have
+# migrated the engine.
+STUCK_AFTER_S=1800
 STUCK_VERSION=""
 unstick() { # unstick <release> <namespace>
   local found revision waiting=""
@@ -48,7 +49,7 @@ import datetime, json, re, sys
 h = json.load(sys.stdin)
 if not h or not h[-1]["status"].startswith("pending-"):
     sys.exit(0)
-# Seconds are enough for a 20 minute threshold, and every python3 parses them.
+# Seconds are enough for a 30 minute threshold, and every python3 parses them.
 updated = datetime.datetime.fromisoformat(re.sub(r"[.][0-9]+", "", h[-1]["updated"]).replace("Z", "+00:00"))
 age = (datetime.datetime.now(datetime.timezone.utc) - updated).total_seconds()
 print(h[-1]["revision"], h[-1]["chart"].rsplit("-", 1)[1]) if age > float(sys.argv[1]) else print("running")
