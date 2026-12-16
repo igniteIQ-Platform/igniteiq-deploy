@@ -75,6 +75,18 @@ Type `yes` to confirm. This takes **15–20 minutes** (most of it is the cluster
 coming up). When it finishes, return to the IgniteIQ Studio tab — it will detect
 completion automatically and walk you through connecting ServiceTitan.
 
+## Later — when IgniteIQ turns on intake for you
+Intake ships turned off and costs nothing until then. When it is turned on, Studio's
+drop settings ask you to make the key that S3 tools use to add files to your drop
+folders. From this folder in Cloud Shell, run (Studio shows it with your values filled in):
+```bash
+bash scripts/intake_drop_hmac.sh YOUR_PROJECT_ID YOUR_SLUG
+```
+It creates the key as yourself and stores it only in your project's Secret Manager, as
+`YOUR_SLUG-intake-drop-key`; IgniteIQ never sees it. It prints the command that reads it
+back when you set up a drop tool. Running it again does nothing once the key exists.
+Tools that sign in with your own Google service account need no key.
+
 ## If something fails
 Re-run `terraform apply` — it's safe to retry; it continues where it left off.
 Still stuck? Copy the error and contact IgniteIQ support.
