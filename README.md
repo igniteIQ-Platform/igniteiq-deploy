@@ -53,8 +53,28 @@ and on again needs neither.
 | Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. Only you read it: nothing of IgniteIQ's can read it or create HMAC keys |
 | Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
 
-Not created here: intake's database, which bills from the hour it exists and so is created only
-for a customer who chooses to turn intake on.
+### Intake's store — only with `intake_store = true`
+
+Intake's database, which bills from the hour it exists, is not created by the table above.
+`intake_store.tf` creates it only when `intake_store` is set to `true` in `terraform.tfvars`,
+which IgniteIQ asks for when it chooses you to turn intake on. That apply is your consent to the
+cost: about $52 a month at the default tier.
+
+| Resource | Name | What it is for |
+|---|---|---|
+| Cloud SQL instance | `intake-sql` | Postgres 15 (`intake_store_tier`, `db-custom-1-3840` by default), zonal, 10 GiB SSD that grows as needed. Private IP only, on the network `depot-sql` uses; every connection must use TLS. Daily backups kept 30 times, and point-in-time recovery over 7 days. Deletion protection on, in Cloud SQL as well as in Terraform. IAM database authentication on |
+| Database | `intake` | The worker's catalog, labels and vectors. Its extension (pgvector), tables, roles and row-level security are created by intake's own migrations, not by Terraform |
+| Service account | `intake-migrate` | The identity of intake's migrations Job, from the `intake` namespace of the Depot cluster (Workload Identity, Kubernetes service account `intake-migrate`). Exists only with the store |
+| Database user | `intake-migrate@<project>.iam` | The migrations' user, signing in with IAM database authentication: a short-lived token, never a password. The apply adds it to `cloudsqlsuperuser`, the Cloud SQL role that may create extensions, through `gcloud sql users assign-roles`. It creates pgvector and owns every table |
+| Database user | `intake-worker@<project>.iam` | The worker's user, also IAM database authentication. An ordinary user: it owns nothing, the migrations grant it the table privileges it needs, and row-level security applies to it |
+| Grants | `intake-migrate` and `intake-worker`: `cloudsql.instanceUser` and `cloudsql.client` each, conditioned on `intake-sql` | Let each sign in to and connect to this instance, and no other |
+
+Once on, setting `intake_store` back to `false` does not delete the instance or its data: the plan
+stops with an error, because the instance and its database refuse destruction. Turning intake
+off is IgniteIQ's switch and needs no apply. Deleting the store is a separate, deliberate act.
+
+`check_provision_parity.py --intake-store` checks both identities' store grants on a tenant that
+has it on; without the flag it expects none.
 
 ## Nomenclature
 This is a **customer-facing** artifact: everything you configure and every

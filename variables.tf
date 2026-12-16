@@ -292,3 +292,16 @@ variable "intake_upload_origins" {
     error_message = "intake_upload_origins must be https origins with no path, such as https://studio.example.com."
   }
 }
+
+# ── Intake's store (intake_store.tf) — on only when IgniteIQ chooses this customer for intake ──
+variable "intake_store" {
+  type        = bool
+  default     = false
+  description = "Create intake's own Postgres instance, its database and the intake worker's database user. Off until IgniteIQ chooses this customer to turn intake on. The instance bills from the hour it exists, about $52 a month at the default tier, so turning this on is your consent to that cost. Once on, turning it off does not delete the instance or its data: the plan stops with an error instead."
+}
+
+variable "intake_store_tier" {
+  type        = string
+  default     = "db-custom-1-3840"
+  description = "Cloud SQL machine tier for intake's store (1 vCPU, 3.75 GB by default). Used only when intake_store is on."
+}
