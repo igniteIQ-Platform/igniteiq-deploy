@@ -44,6 +44,7 @@ bash scripts/preflight.sh            # catches the #1 blocker pre-apply
 bash scripts/bootstrap_state.sh      # state bucket; REWRITES backend.tf
 bash scripts/ensure_terraform.sh     # Cloud Shell may lack Terraform
 terraform init && terraform apply    # ~15-20 min
+python3 tests/test_intake_registration.py   # real applies, mocked providers, no cloud
 python3 scripts/check_provision_parity.py --self-test
 python3 scripts/check_provision_parity.py --project <proj> --slug <slug> --tfvars <path>
 ```

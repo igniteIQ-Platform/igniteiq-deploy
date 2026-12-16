@@ -77,10 +77,18 @@ completion automatically and walk you through connecting ServiceTitan.
 
 ## Later — when IgniteIQ turns on intake for you
 Intake ships turned off and costs nothing until then. When IgniteIQ chooses you for it,
-first add intake's database: add this line to `terraform.tfvars` and run the apply again.
+first add intake's database. The apply tells IgniteIQ that the database is ready, with a token that
+lasts about an hour, so ask IgniteIQ for a new one. Paste it here and press Enter (nothing is shown):
+```bash
+read -rs PROVISIONING_TOKEN && export PROVISIONING_TOKEN
+```
+Then add this line to `terraform.tfvars` and run the apply again.
 ```bash
 echo 'intake_store = true' >> terraform.tfvars && terraform apply
 ```
+If it stops at `intake_registration`, the database is made but IgniteIQ was not told. Run
+`terraform apply` again, with a new token if the message says it was refused.
+
 It creates one Cloud SQL Postgres instance, which bills about $52 a month from the hour it
 exists, and the `intake-migrate` service account that sets up its tables; running this apply
 is your consent to that cost. Turning intake off later keeps the
