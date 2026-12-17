@@ -40,9 +40,9 @@ trap 'rm -f "${VALUES}" "${IMAGES}" "${PF_LOG}" "${RESP}"; if [[ -n "${PF_PID}" 
 #
 # The onboarding runner sets DEPLOY_RUN_STARTED_AT, in epoch seconds, when it starts this apply.
 # Its earlier try ended with every process it started, Helm included, before this apply could take
-# the state lock. The runner applies only while the org is BUILDING, before IgniteIQ sets any
-# version for the operator to move to, so the operator is idle. So a revision pending since before
-# then has no client left, and is dropped at once instead of waited on. Set it nowhere else.
+# the state lock. The platform API moves the operator's version only once onboarding is past the
+# runner's last apply, so the operator is idle. So a revision pending since before then has no
+# client left, and is dropped at once instead of waited on. Set it nowhere else.
 STUCK_AFTER_S=1800
 RUN_STARTED_AT="${DEPLOY_RUN_STARTED_AT:-}"
 [[ -z "${RUN_STARTED_AT}" || "${RUN_STARTED_AT}" =~ ^[0-9]+$ ]] || die "DEPLOY_RUN_STARTED_AT must be epoch seconds"
