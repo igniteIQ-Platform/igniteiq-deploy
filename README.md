@@ -33,9 +33,10 @@ Intake keeps every file you send IgniteIQ (a Studio upload, or a file added to a
 in your own project, and checks, scans and indexes it there. No file content leaves your project
 for IgniteIQ. `intake.tf` creates what intake needs, and all of it costs nothing while intake is
 off, which it is until IgniteIQ turns it on for you. Until then nothing runs, no secret has a
-value and no key exists. The first time it is turned on, you run an apply that adds intake's
-database and one command that makes the drop key (`scripts/intake_drop_hmac.sh`); after that, turning it off
-and on again needs neither.
+value and no key exists. The first time it is turned on, IgniteIQ runs one more apply that adds
+intake's database, under the same temporary access you grant for any apply, and you run one
+command that makes the drop key ([Turning intake on](#turning-intake-on)). After that, turning it
+off and on again needs neither.
 
 | Resource | Name | What it is for |
 |---|---|---|
@@ -56,8 +57,8 @@ and on again needs neither.
 
 Intake's database, which bills from the hour it exists, is not created by the table above.
 `intake_store.tf` creates it only when `intake_store` is set to `true` in `terraform.tfvars`,
-which IgniteIQ asks for when it chooses you to turn intake on. That apply is your consent to the
-cost: about $52 a month at the default tier.
+which IgniteIQ asks for when it chooses you to turn intake on. Agreeing to that apply is your
+consent to the cost: about $52 a month at the default tier.
 
 | Resource | Name | What it is for |
 |---|---|---|
@@ -74,6 +75,34 @@ off is IgniteIQ's switch and needs no apply. Deleting the store is a separate, d
 
 `check_provision_parity.py --intake-store` checks both identities' store grants on a tenant that
 has it on; without the flag it expects none.
+
+### Turning intake on
+
+The first time intake is turned on for you, you run one command yourself. It creates the drop
+folder's key and stores it in your own Secret Manager, in `<slug>-intake-drop-key`. You run it,
+not IgniteIQ, so the key never passes through IgniteIQ: nothing of ours can create such a key or
+read it.
+
+Run it after IgniteIQ tells you intake's apply is done. Use any shell with `gcloud` signed in as an
+account that may create HMAC keys and add secret versions in your project, such as a project Owner;
+Cloud Shell in the Google Cloud console works. From a copy of this repository:
+
+```bash
+bash scripts/intake_drop_hmac.sh <project_id> <slug>
+```
+
+`<project_id>` is your project's ID and `<slug>` is your IgniteIQ workspace name, the first part of
+your Studio address. When it works, the last lines read:
+
+```
+[intake-drop-hmac] stored HMAC key <access id> for intake-drop@<project_id>.iam.gserviceaccount.com in <slug>-intake-drop-key
+[intake-drop-hmac] to give it to an S3 tool, read it with:
+  gcloud secrets versions access latest --secret=<slug>-intake-drop-key --project=<project_id>
+```
+
+It is safe to run again: once the secret holds a key, it says so and changes nothing. It stops
+without making a key if intake's apply has not run yet, or if the drop identity already has a key
+whose secret was lost; its message says what to do. Then tell IgniteIQ, and we turn intake on.
 
 ## Nomenclature
 This is a **customer-facing** artifact: everything you configure and every
