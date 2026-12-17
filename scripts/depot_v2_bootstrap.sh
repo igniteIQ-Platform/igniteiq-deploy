@@ -35,10 +35,16 @@ trap 'rm -f "${VALUES}" "${IMAGES}" "${PF_LOG}" "${RESP}"; if [[ -n "${PF_PID}" 
 # over an open operation). Helm applies that timeout to each phase, the upgrade and each hook, so
 # 30 minutes covers two full phases. So drop that pending revision and let this run upgrade from
 # the last deployed one. Never a rollback: the engine's migrations only move forward. A younger
-# one is waited on, polling every 30 s, since a retry often lands minutes after the run it
-# replaces. Sets STUCK_VERSION to the dropped revision's chart version, which may already have
-# migrated the engine.
+# one is waited on, polling every 30 s. Sets STUCK_VERSION to the dropped revision's chart version,
+# which may already have migrated the engine.
+#
+# The onboarding runner sets DEPLOY_RUN_STARTED_AT, in epoch seconds, when it starts this apply.
+# Its earlier try ended with every process it started, Helm included, before this apply could take
+# the state lock, and the operator does not upgrade during onboarding. So a revision pending since
+# before then has no client left, and is dropped at once instead of waited on.
 STUCK_AFTER_S=1800
+RUN_STARTED_AT="${DEPLOY_RUN_STARTED_AT:-}"
+[[ -z "${RUN_STARTED_AT}" || "${RUN_STARTED_AT}" =~ ^[0-9]+$ ]] || die "DEPLOY_RUN_STARTED_AT must be epoch seconds"
 STUCK_VERSION=""
 unstick() { # unstick <release> <namespace>
   local found revision waiting=""
@@ -52,8 +58,9 @@ if not h or not h[-1]["status"].startswith("pending-"):
 # Seconds are enough for a 30 minute threshold, and every python3 parses them.
 updated = datetime.datetime.fromisoformat(re.sub(r"[.][0-9]+", "", h[-1]["updated"]).replace("Z", "+00:00"))
 age = (datetime.datetime.now(datetime.timezone.utc) - updated).total_seconds()
-print(h[-1]["revision"], h[-1]["chart"].rsplit("-", 1)[1]) if age > float(sys.argv[1]) else print("running")
-' "${STUCK_AFTER_S}" 2>/dev/null || true)"
+abandoned = sys.argv[2] != "" and updated.timestamp() < float(sys.argv[2])
+print(h[-1]["revision"], h[-1]["chart"].rsplit("-", 1)[1]) if age > float(sys.argv[1]) or abandoned else print("running")
+' "${STUCK_AFTER_S}" "${RUN_STARTED_AT}" 2>/dev/null || true)"
     [[ "${found}" == running ]] || break
     [[ -n "${waiting}" ]] || log "$1 has a Helm operation in progress, waiting until it ends or passes $((STUCK_AFTER_S / 60)) minutes"
     waiting=1
