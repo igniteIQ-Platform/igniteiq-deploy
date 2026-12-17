@@ -18,32 +18,32 @@ Worktrees live at `.claude/worktrees/<name>` inside the repo and are gitignored.
 
 ## Overview
 
-Customer-run Terraform provisioning an IgniteIQ **Depot** ingestion stack inside the **customer's own** GCP project. Launched from the onboarding wizard's "Deploy to Google Cloud" button, which opens Cloud Shell on `tutorial.md`. The customer runs it as themselves — **IgniteIQ never receives their credentials** and holds only the write-only and data-plane grants this module creates, visible in their own IAM.
+Terraform provisioning an IgniteIQ **Depot** ingestion stack inside the **customer's own** GCP project. IgniteIQ's onboarding runner applies it unattended, as a deployer identity the customer grants for the build and that steps down afterward (igniteiq-platform `services/onboarding/BUILD.md`). **IgniteIQ never receives the customer's credentials** and keeps only the write-only and data-plane grants this module creates, visible in their own IAM.
 
-Design: `igniteiq-docs` `docs/engineering/self-serve-onboarding.md`; the runbook it transcribes: `docs/runbooks/depot-gke-deployment.md`. ENG-252.
+Design: igniteiq-platform `services/onboarding/CONTRACT.md` and `BUILD.md`; the runbook it transcribes: `igniteiq-docs` `docs/runbooks/depot-gke-deployment.md`. The Cloud Shell path that once launched it is retired.
 
 ## ⚠️ Read first: three things that make this repo unlike the others
 
-**1. This repo is PUBLIC — deliberately, and it must stay that way.** Org policy is that no IgniteIQ repo is public; this is the one exception, because the onboarding wizard builds a Cloud Shell URL with `cloudshell_git_repo` and the **customer's** shell clones this repo **as the customer**, who has no access to our org. Making it private breaks the "Deploy to Google Cloud" button (Darren, 2026-08-21). Do not "fix" the visibility.
+**1. This repo is PUBLIC — deliberately, for now.** Org policy is that no IgniteIQ repo is public; this is the one exception. It was public so a customer's Cloud Shell could clone it; that path is retired, but the onboarding runner's image still clones it without a credential. Making it private first needs that clone to carry one. Do not change the visibility on its own.
 
 Everything committed here is world-readable and permanent. No customer identifiers, project ids, SA emails, internal hostnames or quoted internal decisions. Check every commit against that; `parity-exceptions.json` already carries more than it should — ENG-589, and see Housekeeping.
 
 **2. The default branch is `master`, not `main`.** Anything assuming `main` silently targets nothing here.
 
-**3. It runs on someone else's machine, in someone else's project, as someone else.** You cannot reproduce a customer failure locally and have no access to the project. Cloud Shell's toolchain is not your laptop's — see the portability trap.
+**3. It runs in someone else's project.** You cannot reproduce a customer failure locally, and access to the project is temporary and granted by the customer. The runner's toolchain (a Linux image) is not your laptop's — see the portability trap.
 
 ## Layout
 
-Flat Terraform at the root — `network.tf`, `cloudsql.tf`, `gke.tf`, `iam.tf`, `secrets.tf`, `bigquery.tf`, `artifactregistry.tf`, `bootstrap.tf`. Imperative steps in `scripts/`. `tutorial.md` is what the customer reads in Cloud Shell.
+Flat Terraform at the root — `network.tf`, `cloudsql.tf`, `gke.tf`, `iam.tf`, `secrets.tf`, `bigquery.tf`, `artifactregistry.tf`, `bootstrap.tf`. Imperative steps in `scripts/`, run from the Terraform or by the runner.
 
 ## Common commands
 
 ```bash
-bash scripts/fetch_config.sh <code>  # terraform.tfvars from the wizard
-bash scripts/preflight.sh            # catches the #1 blocker pre-apply
-bash scripts/bootstrap_state.sh      # state bucket; REWRITES backend.tf
-bash scripts/ensure_terraform.sh     # Cloud Shell may lack Terraform
-terraform init && terraform apply    # ~15-20 min
+# What the runner does (terraform.tfvars comes from the platform API):
+terraform init -input=false -backend-config="bucket=<project_id>-igniteiq-tfstate"
+terraform plan -input=false -out=/tmp/plan
+bash scripts/check_plan.sh /tmp/plan   # fails if the plan deletes or replaces anything
+terraform apply -input=false /tmp/plan # ~15-20 min
 python3 scripts/check_provision_parity.py --self-test
 python3 scripts/check_provision_parity.py --project <proj> --slug <slug> --tfvars <path>
 ```
@@ -58,8 +58,8 @@ All three are encoded in `depends_on` or script sequence, surfaced in the ENG-25
 
 ## Traps where the tooling lies
 
-- **`backend.tf` names no bucket.** State belongs in the customer's project (D3), so the bucket is passed at init with `-backend-config="bucket=<project_id>-igniteiq-tfstate"`. In Cloud Shell, `bootstrap_state.sh` still rewrites the file with the bucket. CI, and local `validate`, init with `-backend=false`.
-- **`\s` is a GNU extension, and Cloud Shell is not your laptop.** `grep -E '^\s*project_id'` matched nothing there, so `preflight.sh` read an empty project id and reported **"no Organization"** — a confident, wrong diagnosis of the very blocker it exists to catch. Fixed in `5400c32` via `[[:space:]]`. Scripts run in the customer's shell: assume POSIX, prefer character classes.
+- **`backend.tf` names no bucket.** State belongs in the customer's project (D3), so the bucket is passed at init with `-backend-config="bucket=<project_id>-igniteiq-tfstate"`. The onboarding service creates that bucket, versioned, before the first build. CI, and local `validate`, init with `-backend=false`.
+- **`\s` is a GNU extension.** `grep -E '^\s*project_id'` once matched nothing on a non-GNU shell, so a since-retired preflight script read an empty project id and reported **"no Organization"** — a confident, wrong diagnosis of the very blocker it existed to catch. Scripts here may run on any shell: assume POSIX, prefer character classes.
 - ~~**There is no CI here.**~~ Fixed 2026-08-30: `checks.yml` runs `terraform fmt -check` + `validate` (with `-backend=false`, required — see below), `shellcheck -S error` over `scripts/`, the parity-check self-test, and the bare-hostname rule. `master` is protected: no direct pushes, and a merge needs a code-owner review. Whether the checks are *required* is a repo setting — confirm it there, and read the run either way (SOC 2 CM-05).
 
 ## The parity check is the model to copy

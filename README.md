@@ -1,15 +1,14 @@
 # igniteiq-deploy
 
-Customer-run Terraform that provisions an IgniteIQ **Depot** ingestion stack
-inside the customer's **own** GCP project. Launched from the IgniteIQ Studio
-onboarding wizard via "Deploy to Google Cloud" (Cloud Shell). The customer runs
-it as themselves — **IgniteIQ never receives their credentials** and holds only
+Terraform that provisions an IgniteIQ **Depot** ingestion stack inside the
+customer's **own** GCP project. IgniteIQ's onboarding runner applies it, as a
+deployer identity the customer grants for the build and that steps down
+afterward. **IgniteIQ never receives the customer's credentials** and keeps only
 the write-only + data-plane grants this module creates, all visible in their own
 IAM.
 
-Design: `igniteiq-docs/docs/engineering/self-serve-onboarding.md`. Runbook this
-transcribes: `igniteiq-docs/docs/runbooks/depot-gke-deployment.md`.
-Tracked as **ENG-252** (self-serve onboarding project).
+Design: igniteiq-platform `services/onboarding/CONTRACT.md` and `BUILD.md`.
+Runbook this transcribes: `igniteiq-docs/docs/runbooks/depot-gke-deployment.md`.
 
 ## What it provisions (all in the customer project)
 - Depot ingestion cluster (GKE Autopilot) + `depot-sa` + Workload Identity
@@ -35,7 +34,7 @@ in your own project, and checks, scans and indexes it there. No file content lea
 for IgniteIQ. `intake.tf` creates what intake needs, and all of it costs nothing while intake is
 off, which it is until IgniteIQ turns it on for you. Until then nothing runs, no secret has a
 value and no key exists. The first time it is turned on, you run an apply that adds intake's
-database and one command that makes the drop key (see the tutorial); after that, turning it off
+database and one command that makes the drop key (`scripts/intake_drop_hmac.sh`); after that, turning it off
 and on again needs neither.
 
 | Resource | Name | What it is for |
@@ -99,18 +98,11 @@ full chain (module → connector-push → GKE + Cloud SQL bootstrap → infra-re
 passed in the ENG-258 sandbox validation (2026-07-13). The three ordering traps
 (PSA→SQL, WI-binding→cluster, auth-off→register→auth-on) are handled.
 
-## Launch it (normally the Studio wizard drives this)
-The wizard shows a **"Deploy to Google Cloud"** button — a Cloud Shell deep link
-that clones this repo in the customer's account and opens the tutorial:
-```
-https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/igniteIQ-Platform/igniteiq-deploy&cloudshell_tutorial=tutorial.md
-```
-Manual (from a clone with `terraform.tfvars` in place):
-```bash
-bash scripts/bootstrap_state.sh    # create the customer-owned state bucket (D3)
-bash scripts/ensure_terraform.sh   # install Terraform if Cloud Shell lacks it
-terraform init && terraform apply  # ~15–20 min
-```
+## How it is applied
+IgniteIQ's onboarding runner applies this module unattended, as the deployer, with a
+`terraform.tfvars` it fetches from the IgniteIQ Platform (igniteiq-platform
+`services/onboarding/BUILD.md`). The state bucket already exists by then: the
+onboarding service creates it, versioned, in the customer's project.
 
 Unattended (a runner, as the deployer):
 ```bash
@@ -131,25 +123,5 @@ The first-generation runtime (`depot_v1_enabled`) was retired from every deploym
 draws an "undeclared variable" warning. On a new project the v2 bootstrap deploys the relay;
 on an existing one it updates the relay already there and keeps its secret.
 
-### Deploy mode — `IGNITEIQ_DEPLOY_MODE`
-
-`preflight.sh` (and `bootstrap_state.sh`, which calls it) takes
-`IGNITEIQ_DEPLOY_MODE=self-serve` (default) or `white-glove`.
-
-The **organization** check is self-serve-only, because what it really tests is the
-**caller's** identity, not the project's parent: the failure it prevents is
-`Regional Access Boundary ... 'Gaia id not found for email <user>@gmail.com'`. When the
-customer runs the deploy as themselves, a personal-Gmail caller cannot perform admin
-writes. When an IgniteIQ operator runs it, the caller is a service account in an
-org-backed project whose Gaia id resolves, so an org-less target project deploys fine.
-
-The **billing** and **domain-restricted-sharing** checks apply to both modes and are
-never skipped.
-
-```bash
-IGNITEIQ_DEPLOY_MODE=white-glove bash scripts/preflight.sh
-IGNITEIQ_DEPLOY_MODE=white-glove bash scripts/bootstrap_state.sh
-```
-
-# → connector-push + infra-ready callbacks fire → Studio detects → Connect ServiceTitan
-```
+The apply ends with the connector-push and infra-ready callbacks; IgniteIQ then finishes
+the build, and the customer connects ServiceTitan in Studio.
