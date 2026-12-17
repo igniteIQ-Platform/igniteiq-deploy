@@ -71,12 +71,12 @@ jobs:
 
   # ── THE SCRIPTS RUN IN SOMEONE ELSE'S SHELL ─────────────────────────────────────────
   #
-  # Cloud Shell is not your laptop. `preflight.sh` once used `grep -E '^\s*project_id'` —
-  # `\s` is a GNU extension, it matched nothing there, so the script read an empty project
-  # id and confidently reported "no Organization": a wrong diagnosis of the very blocker it
-  # exists to catch. shellcheck flags that class directly.
+  # Another shell is not your laptop. A since-retired preflight script once used
+  # `grep -E '^\s*project_id'` — `\s` is a GNU extension, it matched nothing there, so the
+  # script read an empty project id and confidently reported "no Organization": a wrong
+  # diagnosis of the very blocker it existed to catch. shellcheck flags that class directly.
   #
-  # Errors only, deliberately. Style warnings across nine existing scripts would produce a
+  # Errors only, deliberately. Style warnings across the existing scripts would produce a
   # wall nobody reads, and a check people learn to ignore is worse than no check. Tighten
   # to -S warning once the error level is clean and stays clean.
   scripts:
@@ -97,7 +97,7 @@ jobs:
             shellcheck -S error -f gcc "$f" || FAIL=1
           done
           if [ "$FAIL" != "0" ]; then
-            echo "::error::shellcheck found errors in scripts a CUSTOMER runs in their own shell."
+            echo "::error::shellcheck found errors in scripts that run in a customer's project."
             exit 1
           fi
           echo "No shellcheck errors."

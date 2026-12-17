@@ -1,8 +1,8 @@
-# igniteiq-deploy — customer-run Terraform that provisions an IgniteIQ Depot
-# ingestion stack inside the customer's own GCP project. The customer runs this
-# as themselves (Owner/Editor); IgniteIQ never receives their credentials and
-# holds only the write-only + data-plane grants this module creates. See the
-# design: igniteiq-docs/docs/engineering/self-serve-onboarding.md.
+# igniteiq-deploy — Terraform that provisions an IgniteIQ Depot ingestion stack
+# inside the customer's own GCP project. IgniteIQ's onboarding runner applies it as
+# a deployer identity the customer grants for the build; IgniteIQ never receives the
+# customer's credentials and keeps only the write-only + data-plane grants this module
+# creates. See igniteiq-platform services/onboarding/BUILD.md.
 
 terraform {
   required_version = ">= 1.5"

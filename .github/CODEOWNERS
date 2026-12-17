@@ -2,8 +2,8 @@
 #
 # LAST matching line wins, not the first.
 #
-# ⚠️ THIS REPOSITORY IS PUBLIC AND RUNS IN THE CUSTOMER'S OWN GCP PROJECT, as the customer,
-# from their Cloud Shell. It is the one repository where a bad merge executes somewhere we
+# ⚠️ THIS REPOSITORY IS PUBLIC AND RUNS IN THE CUSTOMER'S OWN GCP PROJECT, applied by the
+# onboarding runner. It is the one repository where a bad merge executes somewhere we
 # do not control and cannot roll back. Everything here is customer-facing by construction.
 #
 # ENFORCED. `master` is protected: no direct pushes, and a pull request needs an approving

@@ -1,4 +1,4 @@
-# ── Customer inputs (the wizard fills terraform.tfvars) ──────────────────────
+# ── Customer inputs (IgniteIQ fills terraform.tfvars) ────────────────────────────
 
 variable "project_id" {
   type        = string
@@ -47,14 +47,14 @@ variable "igniteiq_org_id" {
 variable "provisioning_token" {
   type        = string
   sensitive   = true
-  description = "Short-lived, single-use, org-scoped token minted by the Studio wizard. The only credential in tfvars; authorizes the two completion callbacks and grants nothing else. The bootstrap scripts read it straight from terraform.tfvars (scripts/provisioning_token.sh), not through Terraform, so keep this declaration even where no resource references it."
+  description = "Short-lived, single-use, org-scoped token minted by the IgniteIQ Platform. The only credential in tfvars; authorizes the two completion callbacks and grants nothing else. The bootstrap scripts read it straight from terraform.tfvars (scripts/provisioning_token.sh), not through Terraform, so keep this declaration even where no resource references it."
 }
 
-# ── IgniteIQ endpoints + identities (wizard supplies; sane defaults) ─────────
+# ── IgniteIQ endpoints + identities (IgniteIQ supplies; sane defaults) ───────
 
 variable "callback_base_url" {
   type = string
-  # The wizard supplies the real value per tenant; this default is the public entry point
+  # IgniteIQ supplies the real value per tenant; this default is the public entry point
   # a customer would use. Paired with ONBOARDING_CALLBACK_BASE in igniteiq-platform,
   # which IS tracked there as a real tier-scoped violation.
   default     = "https://api.igniteiq.com" # bare-host-ok: customer-facing public endpoint
@@ -63,15 +63,15 @@ variable "callback_base_url" {
 
 # ── IgniteIQ's accounts in this project ──────────────────────────────────────
 # 🔑 None of the five below has a default. IgniteIQ supplies them in terraform.tfvars:
-# the onboarding wizard's config (scripts/fetch_config.sh) for self-serve, the operator
-# for a white-glove build. Two reasons:
+# the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a
+# re-apply on a live tenant. Two reasons:
 #   1. This repo is public, so it names no IgniteIQ account.
 #   2. A default can only be wrong silently. Until 2026-11-30 these defaulted to dev and
 #      core accounts, so every project provisioned from this module granted IgniteIQ's
 #      dev tier access to customer data. A missing value now fails the plan, loudly.
 variable "igniteiq_platform_sa" {
   type        = string
-  description = "IgniteIQ Platform runtime SA. Granted WRITE-ONLY secret access (secretVersionAdder) so Studio can vault ServiceTitan credentials into this project, plus BigQuery read. Cannot read secrets back. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ Platform runtime SA. Granted WRITE-ONLY secret access (secretVersionAdder) so Studio can vault ServiceTitan credentials into this project, plus BigQuery read. Cannot read secrets back. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a re-apply). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_platform_sa))
     error_message = "igniteiq_platform_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
@@ -87,7 +87,7 @@ variable "igniteiq_platform_sa" {
 # carries on its own.
 variable "igniteiq_forge_sas" {
   type        = set(string)
-  description = "IgniteIQ Forge (transform) SAs. Granted BigQuery transform access on this project. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ Forge (transform) SAs. Granted BigQuery transform access on this project. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a re-apply). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = length(var.igniteiq_forge_sas) > 0 && alltrue([for e in var.igniteiq_forge_sas : can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", e))])
     error_message = "igniteiq_forge_sas must hold at least one IgniteIQ service account email, supplied in terraform.tfvars."
@@ -96,7 +96,7 @@ variable "igniteiq_forge_sas" {
 
 variable "igniteiq_vault_sas" {
   type        = set(string)
-  description = "IgniteIQ Vault (query engine) SAs. Granted read-only BigQuery access to the ontology and armory_monitor datasets. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ Vault (query engine) SAs. Granted read-only BigQuery access to the ontology and armory_monitor datasets. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a re-apply). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = length(var.igniteiq_vault_sas) > 0 && alltrue([for e in var.igniteiq_vault_sas : can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", e))])
     error_message = "igniteiq_vault_sas must hold at least one IgniteIQ service account email, supplied in terraform.tfvars."
@@ -105,7 +105,7 @@ variable "igniteiq_vault_sas" {
 
 variable "igniteiq_publisher_sa" {
   type        = string
-  description = "IgniteIQ SA that pushes the Depot runtime artifacts (the relay image and Depot v2's charts and operator) into this project's depot-connectors repository (write-only on that repo). See the connector-push callback. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ SA that pushes the Depot runtime artifacts (the relay image and Depot v2's charts and operator) into this project's depot-connectors repository (write-only on that repo). See the connector-push callback. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a re-apply). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_publisher_sa))
     error_message = "igniteiq_publisher_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
@@ -174,7 +174,7 @@ variable "sql_tier" {
 
 variable "igniteiq_auditor_sa" {
   type        = string
-  description = "IgniteIQ read-only posture auditor. Granted a project-level custom role that can read IAM bindings, org-policy settings and secret NAMES — and cannot read this project's data, cannot read secret payloads, and cannot modify anything (ENG-433). Deliberately a separate identity from every other grant here so that claim stays true. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the onboarding wizard's fetch_config.sh, or the operator for a white-glove build). This repo is public, so it names no IgniteIQ account."
+  description = "IgniteIQ read-only posture auditor. Granted a project-level custom role that can read IAM bindings, org-policy settings and secret NAMES — and cannot read this project's data, cannot read secret payloads, and cannot modify anything (ENG-433). Deliberately a separate identity from every other grant here so that claim stays true. Required, never defaulted: IgniteIQ supplies it in terraform.tfvars (the IgniteIQ Platform's tfvars for the onboarding runner, or the operator for a re-apply). This repo is public, so it names no IgniteIQ account."
   validation {
     condition     = can(regex("^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$", var.igniteiq_auditor_sa))
     error_message = "igniteiq_auditor_sa must be an IgniteIQ service account email, supplied in terraform.tfvars."
