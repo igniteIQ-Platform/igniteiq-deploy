@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Gives the intake drop identity its HMAC key, for S3 tools, and stores it as the first version
-# of <slug>-intake-drop-key. The customer runs it when intake is turned on (README, Intake), never
+# of <slug>-intake-drop-key. The customer runs it when intake is turned on (README, "Turning intake on"), never
 # the rollout apply: the secret is returned only once, at creation, and goes straight to the
 # customer's Secret Manager, never to Terraform state, the terminal or IgniteIQ.
 #
