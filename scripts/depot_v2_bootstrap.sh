@@ -293,13 +293,18 @@ elif [[ "${DEPLOY_RELAY:-0}" == "1" ]]; then
   # mounted from Secret Manager rather than written into the environment.
   # 🔴 --service-account is LOAD-BEARING, as in depot_bootstrap.sh: the default compute SA
   # cannot read secrets (ENG-739).
+  # 🔴 --no-invoker-iam-check, NOT --allow-unauthenticated (ENG-1509). Both let the platform reach
+  # the relay, whose own check of RELAY_SECRET is the gate. But --allow-unauthenticated grants
+  # allUsers, which an organization with domain restricted sharing refuses, and Google turns that
+  # policy on for organizations created since May 2024. This grants nobody anything. Only
+  # run.managed.requireInvokerIam blocks it, and preflight's RELAY_ACCESS check reads that.
   log "deploying the relay"
   gcloud run deploy depot-relay --project="${PROJECT_ID}" --region="${REGION}" \
     --image="${RELAY_IMAGE}" \
     --service-account="${DEPOT_SA}" \
     --set-env-vars="${V2_ENV}" \
     --set-secrets="RELAY_SECRET=${RELAY_SECRET_NAME}:latest,${V2_SECRETS}" \
-    --allow-unauthenticated --no-cpu-throttling --min-instances=1 \
+    --no-invoker-iam-check --no-cpu-throttling --min-instances=1 \
     --network=default --subnet=default --vpc-egress=all-traffic --quiet >/dev/null
 else
   die "no depot-relay service: with v1 on, the running Depot's bootstrap deploys it, and this only updates it"
