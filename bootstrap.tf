@@ -53,7 +53,10 @@ resource "null_resource" "connector_push" {
 # reaches the tenant's one relay: it UPDATES the relay where it exists (every live tenant,
 # keeping its RELAY_SECRET), and deploys it only on a new tenant. Last it registers the
 # engine with infra-ready (igniteiq-platform onboarding/infraReady.ts).
-# Re-runs on a chart version change, which is how an upgrade reaches the tenant.
+# Re-runs on a chart version change, which is how an upgrade reaches the tenant, and when
+# intake_store changes, because only this step can give the operator its rights in intake's
+# namespace. It does not wait for the store: a store that fails to create must not hold back Depot,
+# and the operator runs nothing there until IgniteIQ turns intake on.
 resource "null_resource" "depot_v2_bootstrap" {
   count = local.v2
   triggers = {
@@ -61,6 +64,7 @@ resource "null_resource" "depot_v2_bootstrap" {
     chart_version    = var.depot_v2_chart_version
     operator_version = var.depot_operator_chart_version
     operator_digest  = var.depot_operator_image_digest
+    intake_store     = var.intake_store
   }
 
   provisioner "local-exec" {
@@ -88,6 +92,7 @@ resource "null_resource" "depot_v2_bootstrap" {
       OPERATOR_CHART_VERSION = var.depot_operator_chart_version
       OPERATOR_IMAGE_DIGEST  = var.depot_operator_image_digest
       PLATFORM_URL           = var.callback_base_url # also the audience of the operator's identity token
+      INTAKE_ENABLED         = tostring(var.intake_store)
       # The relay: updated when it exists (every live tenant), deployed only on a new tenant (DEPLOY_RELAY=1).
       DEPLOY_RELAY      = tostring(local.v2_only)
       RELAY_IMAGE       = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/depot-relay:latest"

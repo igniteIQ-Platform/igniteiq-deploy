@@ -172,3 +172,21 @@ jobs:
       - name: This module expects what the contract says
         run: python3 scripts/check_artifact_contract.py
 
+  # ── WHEN THE BOOTSTRAP RUNS, AND WHAT RIGHTS IT GIVES THE OPERATOR ──────────────────
+  #
+  # Applies this module in sequence with a mocked provider and recording stubs for every script
+  # and cloud tool. The bootstrap must run again for a new operator chart, a new operator image or
+  # intake_store, and for nothing else; and the operator gets rights over intake only with the store on.
+  operator-intake:
+    name: Operator and intake
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What each apply runs and passes to Helm
+        run: python3 tests/test_operator_intake.py

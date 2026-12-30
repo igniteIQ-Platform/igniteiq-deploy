@@ -67,11 +67,19 @@ consent to the cost: about $52 a month at the default tier.
 | Service account | `intake-migrate` | The identity of intake's migrations Job, from the `intake` namespace of the Depot cluster (Workload Identity, Kubernetes service account `intake-migrate`). Exists only with the store |
 | Database user | `intake-migrate@<project>.iam` | The migrations' user, signing in with IAM database authentication: a short-lived token, never a password. The apply adds it to `cloudsqlsuperuser`, the Cloud SQL role that may create extensions, through `gcloud sql users assign-roles`. It creates pgvector and owns every table |
 | Database user | `intake-worker@<project>.iam` | The worker's user, also IAM database authentication. An ordinary user: it owns nothing, the migrations grant it the table privileges it needs, and row-level security applies to it |
+| Kubernetes namespace | `intake`, in the Depot cluster | Where intake runs. Empty until IgniteIQ turns intake on. Stays if the Depot operator is ever removed |
+| Kubernetes Role and binding | `depot-operator`, in the `intake` namespace | What the Depot operator needs to install, upgrade and remove intake there, and nothing outside it. The operator cannot widen this itself; only an apply can |
 | Grants | `intake-migrate` and `intake-worker`: `cloudsql.instanceUser` and `cloudsql.client` each, conditioned on `intake-sql` | Let each sign in to and connect to this instance, and no other |
 
 Once on, setting `intake_store` back to `false` does not delete the instance or its data: the plan
 stops with an error, because the instance and its database refuse destruction. Turning intake
-off is IgniteIQ's switch and needs no apply. Deleting the store is a separate, deliberate act.
+off is IgniteIQ's switch and needs no apply. Deleting the store is a separate, deliberate act. Have
+IgniteIQ turn intake off first: an apply without `intake_store` takes away the operator's rights in
+the `intake` namespace, and an intake still running there would keep running with nothing to manage it.
+
+The apply that turns `intake_store` on also runs Depot's bootstrap again, because that is what gives
+the operator its rights. Depot stays on its version and settings and its pods are not restarted. The
+operator restarts, and the relay gets a new revision of the image it already runs.
 
 `check_provision_parity.py --intake-store` checks both identities' store grants on a tenant that
 has it on; without the flag it expects none.
