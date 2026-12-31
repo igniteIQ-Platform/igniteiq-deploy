@@ -53,7 +53,10 @@ resource "null_resource" "connector_push" {
 # reaches the tenant's one relay: it UPDATES the relay where it exists (every live tenant,
 # keeping its RELAY_SECRET), and deploys it only on a new tenant. Last it registers the
 # engine with infra-ready (igniteiq-platform onboarding/infraReady.ts).
-# Re-runs on a chart version change, which is how an upgrade reaches the tenant.
+# Re-runs on a chart version change, which is how an upgrade reaches the tenant, and when
+# intake_store changes, because only this step can give the operator its rights in intake's
+# namespace. It does not wait for the store: a store that fails to create must not hold back Depot,
+# and the operator runs nothing there until IgniteIQ turns intake on.
 resource "null_resource" "depot_v2_bootstrap" {
   count = local.v2
   triggers = {
@@ -61,6 +64,7 @@ resource "null_resource" "depot_v2_bootstrap" {
     chart_version    = var.depot_v2_chart_version
     operator_version = var.depot_operator_chart_version
     operator_digest  = var.depot_operator_image_digest
+    intake_store     = var.intake_store
   }
 
   provisioner "local-exec" {
@@ -88,6 +92,7 @@ resource "null_resource" "depot_v2_bootstrap" {
       OPERATOR_CHART_VERSION = var.depot_operator_chart_version
       OPERATOR_IMAGE_DIGEST  = var.depot_operator_image_digest
       PLATFORM_URL           = var.callback_base_url # also the audience of the operator's identity token
+      INTAKE_ENABLED         = tostring(var.intake_store)
       # The relay: updated when it exists (every live tenant), deployed only on a new tenant (DEPLOY_RELAY=1).
       DEPLOY_RELAY      = tostring(local.v2_only)
       RELAY_IMAGE       = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/depot-relay:latest"
@@ -120,10 +125,16 @@ resource "null_resource" "depot_v2_bootstrap" {
 # knows whether intake can be turned on here. Names and identifiers only. It installs nothing:
 # the release and every secret value wait until IgniteIQ turns intake on.
 #
-# 🔴 Its own step, not part of Depot's bootstrap. Turning intake_store on has to report again, and
-# a trigger for that on depot_v2_bootstrap would upgrade the running Depot release and redeploy
-# the relay to do it. The other direction is wanted: whenever Depot's bootstrap runs again,
-# intake is reported again, which repairs a report that did not get through.
+# Its own step, not part of Depot's bootstrap, because the two wait on different things. The report
+# has to wait for the store and its grants, or "registered" would not mean usable; Depot's bootstrap
+# deliberately does not wait for the store, so that a store that fails to create cannot hold Depot
+# back. Its failure rule differs too (scripts/intake_register.sh).
+#
+# It runs after Depot's bootstrap, and whenever that runs (replace_triggered_by), which also repairs
+# a report that did not get through. Turning intake_store on runs both: Depot's bootstrap for the
+# operator's rights, then this, once. With an expired provisioning token, Depot's bootstrap does its
+# work and then fails at its own registration, so this does not run; applying again with a fresh
+# token runs both again.
 locals {
   intake_report = {
     orgId  = var.igniteiq_org_id
@@ -165,7 +176,8 @@ resource "null_resource" "intake_registration" {
   }
 
   # "Registered" has to mean usable, so this waits for the grants too, not only for what the report
-  # names. After Depot's bootstrap, so a failure here can never come before Depot's registration.
+  # names. After Depot's bootstrap, so a failure here can never come before Depot's registration;
+  # replace_triggered_by already orders it so, and the entry says it outright.
   depends_on = [
     null_resource.depot_v2_bootstrap,
     google_storage_notification.intake_arrivals,

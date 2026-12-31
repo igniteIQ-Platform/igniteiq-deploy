@@ -22,14 +22,14 @@ provisioning_token() {
 
   local file="${TFVARS_FILE:-terraform.tfvars}" token
   if [[ ! -f "${file}" ]]; then
-    echo "[provisioning-token] ${file} not found. Run: bash scripts/fetch_config.sh <code>, or export PROVISIONING_TOKEN." >&2
+    echo "[provisioning-token] ${file} not found. Fetch terraform.tfvars from the IgniteIQ Platform (the onboarding runner does), or export PROVISIONING_TOKEN." >&2
     return 1
   fi
 
   # Character classes, not \s: this runs in the customer's shell (see AGENTS.md).
   token="$(sed -nE 's/^[[:space:]]*provisioning_token[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "${file}" | head -n 1)"
   if [[ -z "${token}" ]]; then
-    echo "[provisioning-token] no provisioning_token in ${file}. Regenerate the config in the Studio wizard, or export PROVISIONING_TOKEN." >&2
+    echo "[provisioning-token] no provisioning_token in ${file}. Fetch a fresh terraform.tfvars from the IgniteIQ Platform, or export PROVISIONING_TOKEN." >&2
     return 1
   fi
   printf '%s' "${token}"

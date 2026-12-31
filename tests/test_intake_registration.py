@@ -128,7 +128,7 @@ class Script(unittest.TestCase):
         self.assertEqual(len(p.seen), 2)
 
 
-MODULE_TEST = """
+PROVIDERS = """
 mock_provider "google" {
   mock_data "google_project" {
     defaults = { number = "123456789012" }
@@ -164,29 +164,28 @@ variables {
   igniteiq_publisher_sa  = "d@example-project.iam.gserviceaccount.com"
   igniteiq_auditor_sa    = "e@example-project.iam.gserviceaccount.com"
 }
+"""
 
+# Rollout, the same apply again, the store turned on, a Depot chart upgrade.
+SEQUENCE = """
 run "rollout" {}
 
-# The same apply again: nothing runs.
 run "reapply" {
   assert {
-    condition     = output.depot_run == run.rollout.depot_run
-    error_message = "a re-apply ran Depot's bootstrap again"
-  }
-  assert {
-    condition     = output.intake_run == run.rollout.intake_run
-    error_message = "a re-apply with nothing changed reported intake again"
+    condition     = output.depot_run == run.rollout.depot_run && output.intake_run == run.rollout.intake_run
+    error_message = "a re-apply with nothing changed ran a step again"
   }
 }
 
-# Activation: reported again, and the running Depot release is left alone.
+# Depot's bootstrap runs again here, on purpose: only it gives the operator its rights in intake's
+# namespace. Intake is reported after it, once.
 run "store_on" {
   variables {
     intake_store = true
   }
   assert {
-    condition     = output.depot_run == run.rollout.depot_run
-    error_message = "turning intake_store on ran Depot's bootstrap again, which upgrades the running release"
+    condition     = output.depot_run != run.rollout.depot_run
+    error_message = "turning intake_store on did not run Depot's bootstrap"
   }
   assert {
     condition     = output.intake_run != run.rollout.intake_run
@@ -194,7 +193,16 @@ run "store_on" {
   }
 }
 
-# A run of Depot's bootstrap reports intake again, store included.
+run "store_reapply" {
+  variables {
+    intake_store = true
+  }
+  assert {
+    condition     = output.depot_run == run.store_on.depot_run && output.intake_run == run.store_on.intake_run
+    error_message = "a re-apply with the store on ran a step again"
+  }
+}
+
 run "depot_upgrade" {
   variables {
     intake_store           = true
@@ -207,14 +215,81 @@ run "depot_upgrade" {
 }
 """
 
+# The store turned on with an expired provisioning token: Depot's bootstrap does its work and then
+# fails at its own registration. The run is expected to fail; the test reads what ran.
+EXPIRED = """
+run "rollout" {}
+
+run "store_on_expired_token" {
+  variables {
+    intake_store = true
+  }
+}
+"""
+
+# The state that failure leaves: the store and its grants exist, Depot's step must run again
+# (Terraform taints it), and intake's report still holds no store. A targeted apply builds that
+# state (the log shows it ran neither step), and `replace` stands in for the taint. Then the retry.
+RETRY = """
+run "rollout" {}
+
+run "store_made_steps_not" {
+  variables {
+    intake_store = true
+  }
+  plan_options {
+    target = [
+      null_resource.intake_store_migrate_roles,
+      google_service_account_iam_member.intake_migrate_wi,
+      google_project_iam_member.intake_worker_store_user,
+      google_project_iam_member.intake_worker_store_client,
+      google_project_iam_member.intake_migrate_store_user,
+      google_project_iam_member.intake_migrate_store_client,
+    ]
+  }
+}
+
+run "retry" {
+  variables {
+    intake_store = true
+  }
+  plan_options {
+    replace = [null_resource.depot_v2_bootstrap]
+  }
+  assert {
+    condition     = output.depot_run != run.rollout.depot_run && output.intake_run != run.rollout.intake_run
+    error_message = "the retry did not run Depot's bootstrap and report the store"
+  }
+}
+"""
+
 TEST_OUTPUTS = """
 output "depot_run" { value = null_resource.depot_v2_bootstrap[0].id }
 output "intake_run" { value = null_resource.intake_registration.id }
 """
 
+INFRASTRUCTURE = {
+    "bucket": "acme-data-intake",
+    "subscription": "projects/acme-data/subscriptions/intake-arrivals-worker",
+    "workerServiceAccount": "intake-worker@acme-data.iam.gserviceaccount.com",
+    "workerImageRepository": "us-central1-docker.pkg.dev/acme-data/depot-connectors/intake-worker",
+}
+STORE = {
+    "connectionName": "acme-data:us-central1:intake-sql",
+    "database": "intake",
+    "workerUser": "intake-worker@acme-data.iam",
+    "migrateUser": "intake-migrate@acme-data.iam",
+    "migrateServiceAccount": "intake-migrate@acme-data.iam.gserviceaccount.com",
+}
+WITHOUT = ("0", {"orgId": "org", "engine": "INTAKE", "intake": {**INFRASTRUCTURE, "store": None}})
+WITH = ("1", {"orgId": "org", "engine": "INTAKE", "intake": {**INFRASTRUCTURE, "store": STORE}})
+DEPOT = "depot_v2_bootstrap"
+
 
 class Module(unittest.TestCase):
-    def test_what_each_apply_runs_and_reports(self):
+    """Each scenario applies a fresh copy. The log is every bootstrap step in the order it ran."""
+
+    def apply(self, scenario, expired_token=False):
         with tempfile.TemporaryDirectory() as tmp:
             work, bin_dir, log = pathlib.Path(tmp, "module"), pathlib.Path(tmp, "bin"), pathlib.Path(tmp, "log")
             (work / "scripts").mkdir(parents=True)
@@ -228,6 +303,12 @@ class Module(unittest.TestCase):
                 shutil.copytree(ROOT / extra, work / extra)
             for script in (ROOT / "scripts").glob("*.sh"):
                 stub(work / "scripts", script.name, f'echo "{script.stem}|${{STORE_ON:-}}|${{INTAKE_REPORT:-}}" >> "{log}"\n')
+            if expired_token:
+                # depot_v2_bootstrap.sh checks only that a token is there. It upgrades Depot and the
+                # operator, updates the relay, and only then does infra-ready refuse the token.
+                stub(work / "scripts", "depot_v2_bootstrap.sh",
+                     f'echo "{DEPOT}||" >> "{log}"\n'
+                     'if [[ "${INTAKE_ENABLED:-}" == true ]]; then echo "infra-ready returned HTTP 401" >&2; exit 1; fi\n')
             for tool in ("gcloud", "kubectl", "helm", "curl"):
                 stub(bin_dir, tool, "exit 0\n")
             accounts = "".join(
@@ -242,36 +323,40 @@ class Module(unittest.TestCase):
                 for resource, name in (("depot", "depot-sa"), ("intake_worker", "intake-worker"), ("intake_migrate", "intake-migrate"))
             )
             (work / "outputs_for_test.tf").write_text(TEST_OUTPUTS)
-            (work / "intake.tftest.hcl").write_text(MODULE_TEST % {"accounts": accounts})
+            (work / "scenario.tftest.hcl").write_text(PROVIDERS % {"accounts": accounts} + scenario)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TF_IN_AUTOMATION": "1"}
-            for args in (["init", "-backend=false", "-input=false", "-no-color"], ["test", "-no-color"]):
-                r = subprocess.run(["terraform", *args], cwd=work, env=env, capture_output=True, text=True, timeout=600)
-                self.assertEqual(r.returncode, 0, f"terraform {args[0]}:\n{r.stdout[-6000:]}\n{r.stderr[-6000:]}")
-
+            r = subprocess.run(["terraform", "init", "-backend=false", "-input=false", "-no-color"],
+                               cwd=work, env=env, capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-4000:])
+            r = subprocess.run(["terraform", "test", "-no-color"], cwd=work, env=env, capture_output=True, text=True, timeout=600)
             ran = [line.split("|", 2) for line in log.read_text().splitlines()]
-            order = [name for name, _, _ in ran if name in ("depot_v2_bootstrap", "intake_register")]
-            self.assertEqual(
-                order,
-                ["depot_v2_bootstrap", "intake_register", "intake_register", "depot_v2_bootstrap", "intake_register"],
-                "rollout runs both, Depot's first; the store reports alone; Depot's re-run reports again",
-            )
-            reports = [(on, json.loads(report)) for name, on, report in ran if name == "intake_register"]
-            infrastructure = {
-                "bucket": "acme-data-intake",
-                "subscription": "projects/acme-data/subscriptions/intake-arrivals-worker",
-                "workerServiceAccount": "intake-worker@acme-data.iam.gserviceaccount.com",
-                "workerImageRepository": "us-central1-docker.pkg.dev/acme-data/depot-connectors/intake-worker",
-            }
-            store = {
-                "connectionName": "acme-data:us-central1:intake-sql",
-                "database": "intake",
-                "workerUser": "intake-worker@acme-data.iam",
-                "migrateUser": "intake-migrate@acme-data.iam",
-                "migrateServiceAccount": "intake-migrate@acme-data.iam.gserviceaccount.com",
-            }
-            without = {"orgId": "org", "engine": "INTAKE", "intake": {**infrastructure, "store": None}}
-            with_store = {"orgId": "org", "engine": "INTAKE", "intake": {**infrastructure, "store": store}}
-            self.assertEqual(reports, [("0", without), ("1", with_store), ("1", with_store)])
+            steps = [(name, on, json.loads(report) if report else None) for name, on, report in ran
+                     if name in (DEPOT, "intake_register")]
+            return r, [(DEPOT,) if name == DEPOT else (name, on, report) for name, on, report in steps]
+
+    def assertPassed(self, r):
+        self.assertEqual(r.returncode, 0, f"terraform test:\n{r.stdout[-6000:]}\n{r.stderr[-6000:]}")
+
+    def test_what_each_apply_runs_and_reports(self):
+        r, steps = self.apply(SEQUENCE)
+        self.assertPassed(r)
+        self.assertEqual(steps, [
+            (DEPOT,), ("intake_register", *WITHOUT),  # rollout; then nothing on the re-apply
+            (DEPOT,), ("intake_register", *WITH),     # store on: the bootstrap, then the store, once
+            (DEPOT,), ("intake_register", *WITH),     # nothing on the re-apply; the upgrade reports again
+        ])
+
+    def test_an_expired_token_on_store_on_stops_before_intake_is_reported(self):
+        r, steps = self.apply(EXPIRED, expired_token=True)
+        self.assertNotEqual(r.returncode, 0, "the apply with an expired token passed")
+        self.assertIn('run "store_on_expired_token"... fail', r.stdout)
+        self.assertIn("infra-ready returned HTTP 401", r.stdout + r.stderr)
+        self.assertEqual(steps, [(DEPOT,), ("intake_register", *WITHOUT), (DEPOT,)])
+
+    def test_applying_again_after_that_reports_the_store(self):
+        r, steps = self.apply(RETRY)
+        self.assertPassed(r)
+        self.assertEqual(steps, [(DEPOT,), ("intake_register", *WITHOUT), (DEPOT,), ("intake_register", *WITH)])
 
 
 if __name__ == "__main__":
