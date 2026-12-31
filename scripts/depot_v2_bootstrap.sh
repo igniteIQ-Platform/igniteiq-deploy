@@ -179,6 +179,8 @@ kubectl rollout status deployment/depot-v2-server -n "${NAMESPACE}" --timeout=10
 # operator inside the release it upgrades is replaced mid-upgrade and leaves the release
 # pending). It starts idle: the platform answers 404 until IgniteIQ sets a desired version
 # for this tenant, and the operator does nothing on a 404.
+# intake.enabled (chart 0.2.0) creates intake's namespace and a Role there for the operator, and
+# installs nothing. Sent as false too, so no value left on the release can keep it on.
 if [[ -n "${OPERATOR_CHART_VERSION:-}" ]]; then
   [[ -n "${OPERATOR_IMAGE_DIGEST:-}" ]] || die "OPERATOR_IMAGE_DIGEST is required with OPERATOR_CHART_VERSION; the operator image is pinned by digest"
   unstick depot-operator "${OPERATOR_NAMESPACE}"
@@ -190,6 +192,7 @@ if [[ -n "${OPERATOR_CHART_VERSION:-}" ]]; then
     --set "platformUrl=${PLATFORM_URL}" \
     --set "chart=${CHART_OCI_REF}" \
     --set "engine.release=depot-v2" --set "engine.namespace=${NAMESPACE}" \
+    --set "intake.enabled=${INTAKE_ENABLED:-false}" \
     --set "serviceAccount.gcpServiceAccount=${DEPOT_SA}"
 else
   log "no OPERATOR_CHART_VERSION: no operator installed; this project's Depot v2 changes only by re-apply"

@@ -44,6 +44,7 @@ terraform init -input=false -backend-config="bucket=<project_id>-igniteiq-tfstat
 terraform plan -input=false -out=/tmp/plan
 bash scripts/check_plan.sh /tmp/plan   # fails if the plan deletes or replaces anything
 terraform apply -input=false /tmp/plan # ~15-20 min
+python3 tests/test_operator_intake.py  # real applies, mocked provider, no cloud
 python3 scripts/check_provision_parity.py --self-test
 python3 scripts/check_provision_parity.py --project <proj> --slug <slug> --tfvars <path>
 ```
@@ -55,6 +56,13 @@ All three are encoded in `depends_on` or script sequence, surfaced in the ENG-25
 1. **PSA range + peering before the SQL instance**, or the instance never gets a private IP. `network.tf` states it; the `depends_on` is on the instance in `cloudsql.tf`.
 2. **Workload Identity binding after the cluster.** The `<project>.svc.id.goog` pool that `local.wi_member` references does not exist until a WI-enabled cluster does. `iam.tf` `depot_wi` depends on `google_container_cluster.depot`.
 3. **Auth off → register the connector → auth on.** The chart installs with auth disabled, the connector is registered over a port-forward, then auth comes on for the relay. Reordering leaves an unregistered connector or unreachable relay.
+
+## The Depot operator's pin and its rights
+
+`depot_operator_chart_version` and `depot_operator_image_digest` move together, and both must be published before they are pinned here. Changing either, or `intake_store`, re-runs `depot_v2_bootstrap`: Depot stays on its running version and values, and the operator and the relay are each replaced.
+
+- **`intake_store` is what gives the operator rights in the `intake` namespace** (chart 0.2.0 and later). The operator cannot widen its own Role, so only an apply can.
+- 🔴 **An apply with chart 0.1.0, or without `intake_store`, takes those rights away and leaves a running intake unmanaged.** The store's `prevent_destroy` refuses a plan without `intake_store`. Nothing refuses the older chart, so never apply an old checkout to a project with the store on.
 
 ## Traps where the tooling lies
 

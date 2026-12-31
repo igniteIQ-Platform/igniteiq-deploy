@@ -154,13 +154,13 @@ variable "depot_operator_chart_name" {
 
 variable "depot_operator_chart_version" {
   type        = string
-  default     = "0.1.0"
-  description = "Depot operator chart version to install beside Depot v2. Empty installs no operator: the engine runs, and nothing in this project can change its version until one is set."
+  default     = "0.2.0"
+  description = "Depot operator chart version to install beside Depot v2. Empty installs no operator: the engine runs, and nothing in this project can change its version until one is set. 0.2.0 is the first that can manage intake: with intake_store on it gives the operator rights in intake's namespace, and with intake_store off it gives it none. Never go below 0.2.0 with intake_store on: 0.1.0 takes those rights away and leaves a running intake unmanaged."
 }
 
 variable "depot_operator_image_digest" {
   type        = string
-  default     = "sha256:c5a51c65fb6da3d4d8abaac790e471dd3d1fe3866f9391bc3e623c883e93c87d"
+  default     = "sha256:3f00470d67b8c9171b6824a2cbc149245f0d74c38494dd31afa12a3af5dd9cbe"
   description = "sha256 digest of the operator image in this project's depot-connectors repository, pinned so the running operator is exactly the one IgniteIQ published. Required when depot_operator_chart_version is set."
 }
 
@@ -297,7 +297,7 @@ variable "intake_upload_origins" {
 variable "intake_store" {
   type        = bool
   default     = false
-  description = "Create intake's own Postgres instance, its database and the intake worker's database user. Off until IgniteIQ chooses this customer to turn intake on. The instance bills from the hour it exists, about $52 a month at the default tier, so turning this on is your consent to that cost. Once on, turning it off does not delete the instance or its data: the plan stops with an error instead."
+  description = "Create intake's own Postgres instance, its database and the intake worker's database user. Off until IgniteIQ chooses this customer to turn intake on. The instance bills from the hour it exists, about $52 a month at the default tier, so turning this on is your consent to that cost. It also gives the Depot operator rights in intake's namespace of the cluster, so the apply that turns it on runs Depot's bootstrap again. Once on, turning it off does not delete the instance or its data: the plan stops with an error instead."
 }
 
 variable "intake_store_tier" {
