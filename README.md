@@ -49,14 +49,18 @@ off and on again needs neither.
 | APIs | Cloud Storage, Pub/Sub, Sensitive Data Protection, Vertex AI, Document AI, IAM Service Account Credentials | Enabled, unused until intake runs. Kept on destroy. The last signs upload policies |
 | Service account | `intake-worker` | The worker, from the `intake` namespace of the Depot cluster (Workload Identity). Holds object admin on the intake bucket, subscriber on its subscription, `dlp.user`, `aiplatform.user` and `documentai.apiUser` on the project, and may sign upload links as itself |
 | Service account | `intake-drop` | Write-only: may create objects under `intake/drop/` and nothing else. Its key is created when intake is turned on |
+| Storage bucket | `<project>-intake-signatures` | The malware scanner's signatures (ClamAV's public database), and no file of yours. Empty until intake is on, then about 115 MB, refreshed every 4 hours. Deleted objects are not soft-deleted |
+| Service account | `intake-scanner` | The malware scanner, from the `intake` namespace of the Depot cluster (Workload Identity). May read the signatures bucket and nothing else: it cannot reach the bucket your files are in. The worker sends it each file to scan |
+| Service account | `intake-signatures` | The scheduled job that fetches new signatures from ClamAV's servers (`database.clamav.net`), from the same namespace. May write the signatures bucket and nothing else |
 | Secret, no versions | `<slug>-intake-api-secret` | What IgniteIQ presents to the worker. IgniteIQ adds the value when intake is turned on, through the write-only secret path, and cannot read it back |
 | Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. Only you read it: nothing of IgniteIQ's can read it or create HMAC keys |
 | Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
 
 **What IgniteIQ is told.** At the end of an apply that changed it, `scripts/intake_register.sh` sends
 IgniteIQ the names it needs to run intake here: the bucket, the arrival subscription, the worker's
-service account and where its image goes and, once the store below exists, the store's connection
-name, its database, and the two users and the migrations' service account. No secret, no file and no
+service account and where its image goes, where the scanner's signatures are kept and the two service
+accounts that use them and, once the store below exists, the store's connection name, its database,
+and the two users and the migrations' service account. No secret, no file and no
 access is in it. It uses the same short-lived token as the rest of the setup and installs nothing.
 Whenever Depot's bootstrap runs, the report is sent again. While the store is off, a report that does
 not get through is only a warning. With the store on it stops the apply, after everything else is

@@ -177,7 +177,8 @@ class Module(unittest.TestCase):
       name  = "projects/acme-data/serviceAccounts/{account}@acme-data.iam.gserviceaccount.com"
     }}
   }}"""
-            for resource, account in (("depot", "depot-sa"), ("intake_worker", "intake-worker"), ("intake_migrate", "intake-migrate"))
+            for resource, account in (("depot", "depot-sa"), ("intake_worker", "intake-worker"), ("intake_migrate", "intake-migrate"),
+                                       ("intake_scanner", "intake-scanner"), ("intake_signatures", "intake-signatures"))
         )
         (work / "operator.tftest.hcl").write_text(HEADER % {"accounts": accounts} + "".join(run_block(n, **v) for n, v in runs))
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TF_IN_AUTOMATION": "1"}
