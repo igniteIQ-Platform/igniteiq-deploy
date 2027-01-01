@@ -53,6 +53,15 @@ off and on again needs neither.
 | Secret, no versions | `<slug>-intake-drop-key` | The drop identity's HMAC key, for S3 tools. `scripts/intake_drop_hmac.sh` creates it and writes it here when intake is turned on, running as you. Only you read it: nothing of IgniteIQ's can read it or create HMAC keys |
 | Grant | GCS service agent: `pubsub.publisher` on `intake-arrivals` | Lets the bucket publish its notifications |
 
+**What IgniteIQ is told.** At the end of an apply that changed it, `scripts/intake_register.sh` sends
+IgniteIQ the names it needs to run intake here: the bucket, the arrival subscription, the worker's
+service account and where its image goes and, once the store below exists, the store's connection
+name, its database, and the two users and the migrations' service account. No secret, no file and no
+access is in it. It uses the same short-lived token as the rest of the setup and installs nothing.
+Whenever Depot's bootstrap runs, the report is sent again. While the store is off, a report that does
+not get through is only a warning. With the store on it stops the apply, after everything else is
+done, so that running it again reports again.
+
 ### Intake's store — only with `intake_store = true`
 
 Intake's database, which bills from the hour it exists, is not created by the table above.
@@ -79,7 +88,13 @@ the `intake` namespace, and an intake still running there would keep running wit
 
 The apply that turns `intake_store` on also runs Depot's bootstrap again, because that is what gives
 the operator its rights. Depot stays on its version and settings and its pods are not restarted. The
-operator restarts, and the relay gets a new revision of the image it already runs.
+operator restarts, and the relay gets a new revision of the image it already runs. Then the store is
+reported to IgniteIQ.
+
+That apply needs a fresh provisioning token. With an expired one, Depot's bootstrap does all of the
+above and then stops at its own registration, so the apply fails before the store is reported. The
+store and everything else stay as they are; applying again with a fresh token runs the bootstrap and
+the report again.
 
 `check_provision_parity.py --intake-store` checks both identities' store grants on a tenant that
 has it on; without the flag it expects none.

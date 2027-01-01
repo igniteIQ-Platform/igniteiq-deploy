@@ -45,6 +45,7 @@ terraform plan -input=false -out=/tmp/plan
 bash scripts/check_plan.sh /tmp/plan   # fails if the plan deletes or replaces anything
 terraform apply -input=false /tmp/plan # ~15-20 min
 python3 tests/test_operator_intake.py  # real applies, mocked provider, no cloud
+python3 tests/test_intake_registration.py  # the same, for intake's report to IgniteIQ
 python3 scripts/check_provision_parity.py --self-test
 python3 scripts/check_provision_parity.py --project <proj> --slug <slug> --tfvars <path>
 ```

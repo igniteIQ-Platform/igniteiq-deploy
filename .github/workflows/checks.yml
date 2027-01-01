@@ -146,6 +146,26 @@ jobs:
           check 1 google_sql_database 'not json'
           exit "$FAIL"
 
+  # ── WHAT INTAKE'S REGISTRATION MAY NOT DO ───────────────────────────────────────────
+  #
+  # Applies this module in sequence with mocked providers and recording stubs for every script
+  # and cloud tool: a re-apply reports nothing, turning intake_store on reports the store once,
+  # after Depot's bootstrap, and an expired token there stops before the report and recovers on
+  # the next apply. Then runs the real script against a local server, an older platform's answer included.
+  intake-registration:
+    name: Intake registration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What each apply runs and reports
+        run: python3 tests/test_intake_registration.py
+
   # ── THE NAMES THIS MODULE EXPECTS TO ALREADY EXIST ──────────────────────────────────
   #
   # This Terraform does not create the connector image or the ingestion chart. It expects

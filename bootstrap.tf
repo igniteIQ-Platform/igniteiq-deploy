@@ -1,5 +1,5 @@
 # ── Imperative sequence (the steps Terraform can't model declaratively) ──────
-# Two ordered local-execs. Everything above is declarative GCP infra; these two
+# Three ordered local-execs. Everything above is declarative GCP infra; these
 # handle the Depot runtime lifecycle and the completion callbacks. See the
 # design doc §5.1 (ordering traps) and §5.7 (connector distribution).
 
@@ -117,5 +117,83 @@ resource "null_resource" "depot_v2_bootstrap" {
     google_sql_database.depot_v2,
     google_service_account_iam_member.depot_operator_wi,
     google_artifact_registry_repository_iam_member.depot_operator_chart_reader,
+  ]
+}
+
+# ── 3. Intake's registration (ENG-1407) ──────────────────────────────────────
+# Reports what intake.tf created, and intake_store.tf once intake_store is on, so that IgniteIQ
+# knows whether intake can be turned on here. Names and identifiers only. It installs nothing:
+# the release and every secret value wait until IgniteIQ turns intake on.
+#
+# Its own step, not part of Depot's bootstrap, because the two wait on different things. The report
+# has to wait for the store and its grants, or "registered" would not mean usable; Depot's bootstrap
+# deliberately does not wait for the store, so that a store that fails to create cannot hold Depot
+# back. Its failure rule differs too (scripts/intake_register.sh).
+#
+# It runs after Depot's bootstrap, and whenever that runs (replace_triggered_by), which also repairs
+# a report that did not get through. Turning intake_store on runs both: Depot's bootstrap for the
+# operator's rights, then this, once. With an expired provisioning token, Depot's bootstrap does its
+# work and then fails at its own registration, so this does not run; applying again with a fresh
+# token runs both again.
+locals {
+  intake_report = {
+    orgId  = var.igniteiq_org_id
+    engine = "INTAKE"
+    intake = {
+      bucket                = google_storage_bucket.intake.name
+      subscription          = google_pubsub_subscription.intake_arrivals_worker.id
+      workerServiceAccount  = google_service_account.intake_worker.email
+      workerImageRepository = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/intake-worker"
+      store = one([for instance in google_sql_database_instance.intake_store : {
+        connectionName        = instance.connection_name
+        database              = google_sql_database.intake_store[0].name
+        workerUser            = google_sql_user.intake_worker[0].name
+        migrateUser           = google_sql_user.intake_migrate[0].name
+        migrateServiceAccount = google_service_account.intake_migrate[0].email
+      }])
+    }
+  }
+}
+
+resource "null_resource" "intake_registration" {
+  triggers = {
+    report = jsonencode(local.intake_report)
+  }
+
+  lifecycle {
+    replace_triggered_by = [null_resource.depot_v2_bootstrap]
+  }
+
+  provisioner "local-exec" {
+    command     = "${path.module}/scripts/intake_register.sh"
+    interpreter = ["bash", "-c"]
+    environment = {
+      CALLBACK_BASE_URL = var.callback_base_url
+      TFVARS_FILE       = "${path.module}/terraform.tfvars"
+      INTAKE_REPORT     = jsonencode(local.intake_report)
+      STORE_ON          = tostring(local.intake_store)
+    }
+  }
+
+  # "Registered" has to mean usable, so this waits for the grants too, not only for what the report
+  # names. After Depot's bootstrap, so a failure here can never come before Depot's registration;
+  # replace_triggered_by already orders it so, and the entry says it outright.
+  depends_on = [
+    null_resource.depot_v2_bootstrap,
+    google_storage_notification.intake_arrivals,
+    google_service_account_iam_member.intake_worker_wi,
+    google_service_account_iam_member.intake_worker_signer,
+    google_storage_bucket_iam_member.intake_worker_objects,
+    google_pubsub_subscription_iam_member.intake_worker_subscriber,
+    google_project_iam_member.intake_worker_dlp_user,
+    google_project_iam_member.intake_worker_aiplatform_user,
+    google_project_iam_member.intake_worker_documentai_user,
+    google_secret_manager_secret_iam_member.intake_api_worker_reader,
+    google_service_account_iam_member.intake_migrate_wi,
+    null_resource.intake_store_migrate_roles,
+    google_project_iam_member.intake_worker_store_user,
+    google_project_iam_member.intake_worker_store_client,
+    google_project_iam_member.intake_migrate_store_user,
+    google_project_iam_member.intake_migrate_store_client,
   ]
 }
