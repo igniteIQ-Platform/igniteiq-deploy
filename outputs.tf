@@ -52,6 +52,21 @@ output "intake_drop_service_account" {
   description = "The write-only drop identity: it can add files under intake/drop/ and nothing else. It has no key until intake is turned on."
 }
 
+output "intake_signatures_mirror" {
+  value       = local.intake_signatures_mirror
+  description = "Where the malware scanner's signatures are kept, as bucket/folder. Empty until intake is turned on."
+}
+
+output "intake_scanner_service_account" {
+  value       = google_service_account.intake_scanner.email
+  description = "The malware scanner's identity: it can read its signatures and nothing else."
+}
+
+output "intake_signatures_service_account" {
+  value       = google_service_account.intake_signatures.email
+  description = "The signature refresh's identity: it can write the scanner's signatures and nothing else."
+}
+
 # Null until intake_store is on.
 output "intake_store_connection_name" {
   value       = one(google_sql_database_instance.intake_store[*].connection_name)

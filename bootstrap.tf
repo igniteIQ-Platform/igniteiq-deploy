@@ -144,6 +144,11 @@ locals {
       subscription          = google_pubsub_subscription.intake_arrivals_worker.id
       workerServiceAccount  = google_service_account.intake_worker.email
       workerImageRepository = "${var.region}-docker.pkg.dev/${var.project_id}/${local.connector_repo}/intake-worker"
+      signatures = {
+        mirrorPath            = local.intake_signatures_mirror
+        scannerServiceAccount = google_service_account.intake_scanner.email
+        refreshServiceAccount = google_service_account.intake_signatures.email
+      }
       store = one([for instance in google_sql_database_instance.intake_store : {
         connectionName        = instance.connection_name
         database              = google_sql_database.intake_store[0].name
@@ -189,6 +194,10 @@ resource "null_resource" "intake_registration" {
     google_project_iam_member.intake_worker_aiplatform_user,
     google_project_iam_member.intake_worker_documentai_user,
     google_secret_manager_secret_iam_member.intake_api_worker_reader,
+    google_storage_bucket_iam_member.intake_scanner_reader,
+    google_storage_bucket_iam_member.intake_signatures_writer,
+    google_service_account_iam_member.intake_scanner_wi,
+    google_service_account_iam_member.intake_signatures_wi,
     google_service_account_iam_member.intake_migrate_wi,
     null_resource.intake_store_migrate_roles,
     google_project_iam_member.intake_worker_store_user,

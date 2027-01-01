@@ -273,6 +273,11 @@ INFRASTRUCTURE = {
     "subscription": "projects/acme-data/subscriptions/intake-arrivals-worker",
     "workerServiceAccount": "intake-worker@acme-data.iam.gserviceaccount.com",
     "workerImageRepository": "us-central1-docker.pkg.dev/acme-data/depot-connectors/intake-worker",
+    "signatures": {
+        "mirrorPath": "acme-data-intake-signatures/clamav",
+        "scannerServiceAccount": "intake-scanner@acme-data.iam.gserviceaccount.com",
+        "refreshServiceAccount": "intake-signatures@acme-data.iam.gserviceaccount.com",
+    },
 }
 STORE = {
     "connectionName": "acme-data:us-central1:intake-sql",
@@ -320,7 +325,8 @@ class Module(unittest.TestCase):
       name  = "projects/acme-data/serviceAccounts/{name}@acme-data.iam.gserviceaccount.com"
     }}
   }}"""
-                for resource, name in (("depot", "depot-sa"), ("intake_worker", "intake-worker"), ("intake_migrate", "intake-migrate"))
+                for resource, name in (("depot", "depot-sa"), ("intake_worker", "intake-worker"), ("intake_migrate", "intake-migrate"),
+                                       ("intake_scanner", "intake-scanner"), ("intake_signatures", "intake-signatures"))
             )
             (work / "outputs_for_test.tf").write_text(TEST_OUTPUTS)
             (work / "scenario.tftest.hcl").write_text(PROVIDERS % {"accounts": accounts} + scenario)

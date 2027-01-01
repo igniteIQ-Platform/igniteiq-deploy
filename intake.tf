@@ -14,7 +14,9 @@
 #   - the arrival topic and its dead-letter topic, with no message retention, and a
 #     subscription to each;
 #   - the APIs the worker calls, enabled but unused;
-#   - two service accounts (the worker, and a create-only drop writer) and their grants;
+#   - an empty bucket for the malware scanner's signatures;
+#   - four service accounts (the worker, a create-only drop writer, the malware scanner and its
+#     signatures' refresh) and their grants;
 #   - two secret shells with no versions (a version is what Secret Manager bills).
 # The worker's own database is created later, by a separate opt-in, because it bills from
 # the hour it exists. No Helm release, no secret value and no key is created here.
@@ -27,6 +29,13 @@ locals {
   intake_bucket    = "${var.project_id}-intake"
   intake_namespace = "intake"
   intake_ksa       = "intake-worker"
+
+  # The Kubernetes accounts intake's chart gives the scanner and the signature refresh.
+  intake_scanner_ksa    = "intake-scanner"
+  intake_signatures_ksa = "intake-signatures"
+
+  # Where the scanner's signatures are kept: a folder in a bucket of their own.
+  intake_signatures_mirror = "${google_storage_bucket.intake_signatures.name}/clamav"
 
   # GCS has no folders: these prefixes come into being as the worker writes under them.
   intake_prefix = {
@@ -332,6 +341,87 @@ resource "google_storage_bucket_iam_member" "intake_drop_creator" {
     title      = "intake drop prefix only"
     expression = "resource.name.startsWith(\"projects/_/buckets/${local.intake_bucket}/objects/${local.intake_prefix.drop}\")"
   }
+}
+
+# ── The malware scanner's signatures ────────────────────────────────────────────────────
+# Every file is scanned with ClamAV before it is read. Its signatures are public data that
+# change daily: a scheduled job in the cluster fetches them from ClamAV's own servers into this
+# bucket, and each scanner loads them from here when it starts, so a scanner needs no internet
+# access of its own and never runs on signatures as old as its image.
+#
+# A bucket of its own, because the scanner parses untrusted files: its identity reads this and
+# nothing else, and no customer file is ever here. Empty until intake is turned on, then about
+# 115 MB.
+resource "google_storage_bucket" "intake_signatures" {
+  project                     = var.project_id
+  name                        = "${var.project_id}-intake-signatures"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  labels                      = local.labels
+
+  # Nothing here is worth keeping: the next refresh fetches it again.
+  force_destroy = true
+
+  # The refresh replaces objects all day, and soft-deleted copies would bill for a week.
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
+  lifecycle_rule {
+    condition {
+      age = 1
+    }
+    action {
+      type = "AbortIncompleteMultipartUpload"
+    }
+  }
+
+  depends_on = [time_sleep.intake_apis_ready]
+}
+
+resource "google_service_account" "intake_scanner" {
+  project      = var.project_id
+  account_id   = "intake-scanner"
+  display_name = "Intake scanner — can only read the malware signatures"
+}
+
+resource "google_service_account" "intake_signatures" {
+  project      = var.project_id
+  account_id   = "intake-signatures"
+  display_name = "Intake signature refresh — can only write the malware signatures"
+}
+
+# 🔴 These two grants are everything either account may do. Neither may ever reach the intake
+# bucket, and neither is the worker's account. tests/test_intake_signatures.py fails otherwise.
+resource "google_storage_bucket_iam_member" "intake_scanner_reader" {
+  bucket = google_storage_bucket.intake_signatures.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.intake_scanner.email}"
+}
+
+# Object user, not creator: a refresh starts from what is here, replaces it and removes what is
+# superseded. Unlike object admin, it cannot change who may reach an object.
+resource "google_storage_bucket_iam_member" "intake_signatures_writer" {
+  bucket = google_storage_bucket.intake_signatures.name
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.intake_signatures.email}"
+}
+
+resource "google_service_account_iam_member" "intake_scanner_wi" {
+  service_account_id = google_service_account.intake_scanner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[${local.intake_namespace}/${local.intake_scanner_ksa}]"
+
+  depends_on = [google_container_cluster.depot]
+}
+
+resource "google_service_account_iam_member" "intake_signatures_wi" {
+  service_account_id = google_service_account.intake_signatures.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[${local.intake_namespace}/${local.intake_signatures_ksa}]"
+
+  depends_on = [google_container_cluster.depot]
 }
 
 # ── Secret shells, with no versions ─────────────────────────────────────────────────────

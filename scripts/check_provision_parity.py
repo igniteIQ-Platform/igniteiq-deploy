@@ -286,6 +286,15 @@ class Spec:
             for t in targets:
                 self.secret_iam.add((t, self._resolve(role), self._resolve(member)))
 
+        # Accounts granted nothing above, such as the malware scanner's: every grant they have is on a
+        # bucket or a topic, which the auditor cannot read. What it can read is that each account
+        # exists and that nobody has given it a role on the whole project.
+        granted = {m for _, m in self.project_iam} | {m for *_, m in self.dataset_iam | self.secret_iam}
+        self.narrow_accounts: set[str] = {
+            self.sa_emails[n] for n, b in _hcl_bodies(iam, "google_service_account")
+            if not self._off(b) and f"serviceAccount:{self.sa_emails[n]}" not in granted
+        }
+
     def _off(self, body: str) -> bool:
         """A Depot v2 resource while depot_v2_enabled is false, or a store resource while
         intake_store is false: not provisioned, so not expected."""
@@ -404,6 +413,11 @@ def _access_member(entry: dict) -> str | None:
     return None
 
 
+def live_accounts(project: str, imp: str | None) -> set[str]:
+    out = json.loads(_gcloud(["iam", "service-accounts", "list", f"--project={project}"], imp) or "[]")
+    return {a["email"] for a in out}
+
+
 def live_secrets(project: str, imp: str | None) -> set[str]:
     out = json.loads(_gcloud(["secrets", "list", f"--project={project}"], imp) or "[]")
     return {s["name"].rsplit("/", 1)[-1] for s in out}
@@ -449,6 +463,20 @@ def compare(spec: Spec, imp: str | None) -> list[str]:
     for role, member in sorted(spec.project_iam):
         if (role, member) not in have_iam:
             failures.append(f"project IAM missing: {role} -> {member}")
+
+    try:
+        have_accounts = live_accounts(p, imp)
+    except RuntimeError as e:
+        failures.append(f"UNVERIFIABLE: cannot list service accounts in {p} ({_why(e)}) — whether "
+                        f"{', '.join(sorted(spec.narrow_accounts))} exist is unknown, not confirmed.")
+        have_accounts = spec.narrow_accounts
+    for email in sorted(spec.narrow_accounts):
+        if email not in have_accounts:
+            failures.append(f"service account missing: {email}")
+        for role, member in sorted(have_iam):
+            if member == f"serviceAccount:{email}":
+                failures.append(f"WIDER THAN SPEC: {member} holds {role} at PROJECT level, but the module "
+                                f"grants it nothing there — revoke the project-level binding")
 
     for ds, role, member in sorted(spec.dataset_iam):
         # UNVERIFIABLE is its own outcome, distinct from MISSING. Both mean "parity not
@@ -599,7 +627,14 @@ def self_test() -> int:
     if spec.project_iam - on.project_iam or on.secrets != spec.secrets or on.secret_iam != spec.secret_iam:
         problems.append("turning intake_store on changed a derived grant or secret other than the store's")
 
-    if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam)]):
+    # The malware scanner and its signatures' refresh (ENG-1472), and the drop account: each must
+    # exist and hold nothing on the project, which would reach the files they are kept away from.
+    narrow = {n: f"{n}@acme-igniteiq-data.iam.gserviceaccount.com" for n in ("intake-drop", "intake-scanner", "intake-signatures")}
+    if spec.narrow_accounts != set(narrow.values()):
+        problems.append(f"the accounts expected to hold nothing on the project are {sorted(spec.narrow_accounts)}")
+    problems += _self_test_narrow_accounts(spec, narrow["intake-scanner"])
+
+    if "${" in json.dumps([sorted(spec.project_iam), sorted(spec.secrets), sorted(spec.dataset_iam), sorted(spec.narrow_accounts)]):
         problems.append("unresolved terraform interpolation left in the derived spec")
 
     # Negative test: drop one expectation and confirm the comparison would flag it.
@@ -614,8 +649,36 @@ def self_test() -> int:
         return 1
 
     print(f"self-test PASS — derived {len(spec.project_iam)} project IAM, {len(spec.dataset_iam)} dataset IAM, "
-          f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM from the .tf files, all five ENG-433 gaps covered.")
+          f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM, {len(spec.narrow_accounts)} accounts with no project role from the .tf files, all five ENG-433 gaps covered.")
     return 0
+
+
+def _self_test_narrow_accounts(spec: "Spec", scanner: str) -> list[str]:
+    """Run the real comparison against a made-up project: one that matches, then one fault at a time."""
+    def found(project_iam=spec.project_iam, accounts=spec.narrow_accounts) -> list[str]:
+        fakes = {
+            "live_project_iam": lambda *_: set(project_iam),
+            "live_accounts": lambda *_: set(accounts),
+            "live_dataset_iam": lambda _p, ds, _i: {(r, _bare(m)) for d, r, m in spec.dataset_iam if d == ds},
+            "live_secrets": lambda *_: set(spec.secrets),
+            "live_secret_iam": lambda _p, s, _i: {(r, m) for t, r, m in spec.secret_iam if t == s},
+        }
+        real = {name: globals()[name] for name in fakes}
+        globals().update(fakes)
+        try:
+            return compare(spec, None)
+        finally:
+            globals().update(real)
+
+    problems = []
+    if found():
+        problems.append("a project that matches the declaration was reported as different")
+    if found(accounts=spec.narrow_accounts - {scanner}) != [f"service account missing: {scanner}"]:
+        problems.append("a project without the malware scanner's account was not reported")
+    wide = found(project_iam=spec.project_iam | {("roles/storage.objectViewer", f"serviceAccount:{scanner}")})
+    if len(wide) != 1 or not wide[0].startswith("WIDER THAN SPEC"):
+        problems.append("the malware scanner holding a role on the whole project was not reported")
+    return problems
 
 
 def _split_accepted(failures: list[str], project: str) -> tuple[list[str], list[tuple[str, dict]]]:
@@ -648,7 +711,7 @@ def main() -> int:
     ap.add_argument("--project")
     ap.add_argument("--slug")
     # The read-only posture auditor, not the deployer. Everything this check reads --
-    # project IAM, dataset ACLs, secret names, secret ACLs -- is inside the nine
+    # project IAM, service account names, dataset ACLs, secret names, secret ACLs -- is inside the nine
     # permissions of tenantPostureAuditor, which the module grants at provision time.
     # The deployer's Owner is temporary by design and is meant to be revoked; a checker
     # that defaults to it stops working on exactly the tenants that did the right thing.
@@ -686,7 +749,8 @@ def main() -> int:
         extra = f", {len(accepted)} accepted exception(s)" if accepted else ""
         print(f"PASS — {a.project} matches the declaration{extra} "
               f"({len(spec.project_iam)} project IAM, {len(spec.dataset_iam)} dataset IAM, "
-              f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM).")
+              f"{len(spec.secrets)} secrets, {len(spec.secret_iam)} secret IAM, "
+              f"{len(spec.narrow_accounts)} accounts with no project role).")
         return 0
 
     print(f"FAIL — {len(failures)} difference(s) between {a.project} and the declaration:\n")

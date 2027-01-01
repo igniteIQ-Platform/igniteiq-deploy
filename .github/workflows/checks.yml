@@ -166,6 +166,25 @@ jobs:
       - name: What each apply runs and reports
         run: python3 tests/test_intake_registration.py
 
+  # ── WHAT THE MALWARE SCANNER MAY REACH ──────────────────────────────────────────────
+  #
+  # The scanner parses files from outside, so it is the part of intake most worth attacking. Applies
+  # this module with a mocked provider and reads every grant in it: the scanner may only read its
+  # signatures, the signatures' refresh may only write them, and neither may touch the files' bucket.
+  intake-signatures:
+    name: Intake signatures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What the scanner and the signatures' refresh may reach
+        run: python3 tests/test_intake_signatures.py
+
   # ── THE NAMES THIS MODULE EXPECTS TO ALREADY EXIST ──────────────────────────────────
   #
   # This Terraform does not create the connector image or the ingestion chart. It expects
